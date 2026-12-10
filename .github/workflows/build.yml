@@ -1,0 +1,77 @@
+name: Build FEAST IPA
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Run unit tests
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          echo "Testing on simulator $UDID"
+          STATUS=0
+          xcodebuild test \
+            -project FEAST.xcodeproj \
+            -scheme FEASTTests \
+            -destination "id=$UDID" \
+            -derivedDataPath build-tests \
+            CODE_SIGNING_ALLOWED=NO > test.log 2>&1 || STATUS=$?
+          grep -E "Test Case .*(passed|failed)|error:|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)" test.log || tail -80 test.log
+          exit $STATUS
+
+      - name: Build Unsigned Release App
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project FEAST.xcodeproj \
+            -scheme FEAST \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning: .*(deprecated|unused)|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log || (grep -B2 -A6 "error:" build.log | head -200; exit 1)
+
+      - name: Verify Info.plist keys in built products
+        run: |
+          set -e
+          APP=build/Build/Products/Release-iphoneos/FEAST.app
+          plutil -extract NSCameraUsageDescription raw "$APP/Info.plist"
+          plutil -extract NSPhotoLibraryUsageDescription raw "$APP/Info.plist"
+          plutil -extract NSHealthUpdateUsageDescription raw "$APP/Info.plist"
+          plutil -extract NSHealthShareUsageDescription raw "$APP/Info.plist"
+          echo "All required Info.plist keys present."
+
+      # Ad-hoc signature that carries the HealthKit and App Group entitlements; Sideloadly
+      # reads it when re-signing with your Apple ID (same as FIGHT and LIFT).
+      - name: Package IPA with embedded entitlements
+        run: |
+          set -e
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/FEAST.app Payload/
+          APP=Payload/FEAST.app
+          codesign --force --sign - --timestamp=none --entitlements Config/FEAST.entitlements "$APP"
+          codesign -d --entitlements - "$APP" 2>/dev/null | grep -q com.apple.developer.healthkit
+          codesign -d --entitlements - "$APP" 2>/dev/null | grep -q group.com.shon.family
+          zip -qry FEAST.ipa Payload
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FEAST-IPA
+          path: FEAST.ipa
