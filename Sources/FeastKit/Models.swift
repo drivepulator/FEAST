@@ -161,6 +161,15 @@ struct Profile: Codable, Equatable {
     var fightDate: Date?
     var weighInTarget: Double?
     var createdAt = Date()
+    /// Your usual training week (kickboxing, sparring, gym, runs). Optional so older profiles still load.
+    var schedule: [WeeklySession]?
+    /// When you usually get up and go to bed (hour of the day), for meal times.
+    var wakeHour: Int?
+    var bedHour: Int?
+
+    var week: [WeeklySession] { schedule ?? [] }
+    var wake: Int { min(max(wakeHour ?? 7, 4), 11) }
+    var bed: Int { min(max(bedHour ?? 23, 20), 23) }
 }
 
 // MARK: - Body weight

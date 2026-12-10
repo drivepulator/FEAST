@@ -16,8 +16,9 @@ No account. No subscription. No server.
 
 | You ask | FEAST answers with |
 |---|---|
-| How much should I eat today? | Calories, protein, carbs and fat for today, from your body, your lifestyle and today's training in FIGHT and LIFT. Tap the numbers to see every step and its source |
-| What do I eat now? | The coach card: before training, during, after, a normal meal, or before bed, with grams of protein and carbs |
+| How much should I eat today? | Calories, protein, carbs and fat for today, from your body, your lifestyle and today's training: a sparring day gets far more carbs than a rest day. Tap the numbers to see every step and its source |
+| When do I eat, around training? | Tell it your week (kickboxing, sparring, gym, runs, with times) and each day is laid out hour by hour: a pre-training meal 2–3 h before, carbs during long sessions, a refuel after, meals in between and protein before bed, each with grams of protein, carbs and fat |
+| What do I eat now? | The coach card shows the next planned meal. As you log, the meals ahead adjust to what's left |
 | How do I log a snack only sold in Israel? | Scan the barcode. Open Food Facts has most Israeli products; if it doesn't, take a photo of the nutrition label and FEAST reads it (Hebrew or English). Next time the barcode is instant |
 | Can I search in Hebrew? | Yes. "קוטג" finds cottage cheese, with or without niqqud and final letters |
 | Am I on track? | Weight trend from a 7-day average and a 3-week fit, calories per day against target, protein days hit |
@@ -32,7 +33,7 @@ Tap an empty hour on the timeline to log at that time. Long-press an entry to ha
 
 ## The family
 
-FIGHT, LIFT and FEAST share a small file on your phone (App Group `group.com.shon.family`). FEAST reads the sessions FIGHT and LIFT logged and LIFT's plan for the week, so training days get more food without you typing anything. Weigh-ins typed into any of the three show up in the others. Nothing leaves the phone except barcode and search requests to Open Food Facts, which carry no personal data.
+FIGHT, LIFT and FEAST share a small file on your phone (App Group `group.com.shon.family`). FEAST starts your training week from LIFT's plan if you use LIFT, and sessions logged in FIGHT and LIFT replace the planned ones, so the day's food follows what you actually did. Weigh-ins typed into any of the three show up in the others. Nothing leaves the phone except barcode and search requests to Open Food Facts, which carry no personal data.
 
 ## Building
 

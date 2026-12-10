@@ -99,7 +99,7 @@ enum FamilyLink {
             let from = app == lift ? "LIFT" : app == fight ? "FIGHT" : app.uppercased()
             for p in e.upcoming ?? [] where calendar.isDate(p.date, inSameDayAs: day) {
                 let k = kind(p.kind)
-                let already = out.contains { $0.done && kindGroup($0.kind) == kindGroup(k) && abs($0.start.timeIntervalSince(p.date)) < 3 * 3600 }
+                let already = out.contains { $0.done && $0.kind.group == k.group && abs($0.start.timeIntervalSince(p.date)) < 3 * 3600 }
                 guard !already else { continue }
                 out.append(TrainingSession(start: p.date, minutes: p.minutes, kind: k,
                                            intensity: TrainingSession.Intensity(rawValue: p.intensity.rawValue) ?? .moderate,
@@ -114,14 +114,6 @@ enum FamilyLink {
         case .gym: return .gym
         case .kickboxing: return .kickboxing
         case .sparring: return .sparring
-        }
-    }
-
-    private static func kindGroup(_ k: TrainingSession.Kind) -> Int {
-        switch k {
-        case .gym: return 0
-        case .kickboxing, .sparring: return 1
-        case .cardio: return 2
         }
     }
 

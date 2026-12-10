@@ -5,8 +5,9 @@ struct OnboardingView: View {
     @EnvironmentObject private var store: Store
     @State private var step = 0
     @State private var p = Profile()
+    @State private var liftWeek: [WeeklySession] = []
 
-    private let steps = 5
+    private let steps = 6
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,7 +22,8 @@ struct OnboardingView: View {
                     case 0: welcome
                     case 1: body1
                     case 2: lifestyle
-                    case 3: goal
+                    case 3: training
+                    case 4: goal
                     default: done
                     }
                 }
@@ -40,7 +42,10 @@ struct OnboardingView: View {
         .background(Theme.canvas.ignoresSafeArea())
         .onAppear {
             // Pre-fill from FIGHT or LIFT when they've shared a weigh-in.
-            if let w = FamilyLink.weighIns(FamilyLinkIO.read()).max(by: { $0.date < $1.date }) { p.bodyWeight = w.kg }
+            let file = FamilyLinkIO.read()
+            if let w = FamilyLink.weighIns(file).max(by: { $0.date < $1.date }) { p.bodyWeight = w.kg }
+            liftWeek = Schedule.week(fromUpcoming: file?.apps[FamilyLink.lift]?.upcoming ?? [])
+            if p.schedule == nil, !liftWeek.isEmpty { p.schedule = liftWeek }
         }
     }
 
@@ -58,7 +63,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("FEAST").font(.system(size: 44, weight: .black, design: .rounded)).foregroundStyle(Theme.accent)
             Text("Food that follows your training.").font(.title.weight(.bold))
-            Text("FEAST reads your sessions from FIGHT and LIFT and sets each day's calories, carbs and meal times from them, using published sports-nutrition rules.")
+            Text("Tell FEAST when you train and it plans every day's calories, carbs and meal times around it: what to eat before, during and after each session. Sessions in FIGHT and LIFT keep it up to date.")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 10) {
                 Label("Scan any barcode, or photograph the label", systemImage: "barcode.viewfinder")
@@ -93,10 +98,23 @@ struct OnboardingView: View {
     private var lifestyle: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Outside training").font(.largeTitle.weight(.bold))
-            Text("Your training comes from FIGHT and LIFT. This is the rest of your day.").foregroundStyle(.secondary)
+            Text("Training comes next. This is the rest of your day.").foregroundStyle(.secondary)
             ForEach(Lifestyle.allCases) { l in
                 ChoiceRow(title: l.name, detail: l.detail, selected: p.lifestyle == l) { p.lifestyle = l }
             }
+        }
+    }
+
+    private var training: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Your training week").font(.largeTitle.weight(.bold))
+            Text(liftWeek.isEmpty ? "Every class, sparring session, lift and run, with its time. Tap + on a day; you can add the same session to several days at once."
+                 : "Copied from LIFT. Check it, and add anything LIFT doesn't know about.")
+                .foregroundStyle(.secondary)
+            TrainingWeekEditor(week: Binding(get: { p.week }, set: { p.schedule = Schedule.sorted($0) }),
+                               wake: Binding(get: { p.wake }, set: { p.wakeHour = $0 }),
+                               bed: Binding(get: { p.bed }, set: { p.bedHour = $0 }),
+                               liftWeek: liftWeek)
         }
     }
 
@@ -118,18 +136,40 @@ struct OnboardingView: View {
     }
 
     private var done: some View {
-        let t = Targets.day(p, sessions: [])
+        let rest = Targets.day(p, sessions: [])
+        // The biggest training day of the week, to show what a fight day looks like.
+        let days = (1...7).map { d -> (Int, DayTargets) in
+            let date = nextDate(weekday: d)
+            return (d, Targets.day(p, sessions: Schedule.sessions(on: date, week: p.week)))
+        }
+        let big = days.max { $0.1.kcal < $1.1.kcal }
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Your rest-day targets").font(.largeTitle.weight(.bold))
+            Text("Your targets").font(.largeTitle.weight(.bold))
+            row("Rest day", rest)
+            if let big, big.1.kcal > rest.kcal {
+                row("\(Schedule.weekdayName(big.0)) · \(big.1.load.name.lowercased())", big.1)
+            }
+            Text("Every day is set from that day's training, and Today lays out your meals around each session: before, during and after. Tap the big number on Today to see how it was worked out.")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private func row(_ title: String, _ t: DayTargets) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased()).font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
             HStack {
                 BigNumber(value: "\(Int(t.kcal))", label: "kcal")
                 BigNumber(value: "\(Int(t.protein))", label: "protein g").foregroundStyle(Theme.protein)
                 BigNumber(value: "\(Int(t.carbs))", label: "carbs g").foregroundStyle(Theme.carbs)
                 BigNumber(value: "\(Int(t.fat))", label: "fat g").foregroundStyle(Theme.fat)
             }
-            .card()
-            Text("On training days FEAST adds what each session burns and raises carbs to match. Tap the big number on Today to see how every target was set.")
-                .font(.subheadline).foregroundStyle(.secondary)
         }
+        .card()
+    }
+
+    private func nextDate(weekday d: Int) -> Date {
+        let today = Calendar.current.startOfDay(for: Date())
+        let offset = (d - Schedule.weekday(today) + 7) % 7
+        return Calendar.current.date(byAdding: .day, value: offset, to: today) ?? today
     }
 }

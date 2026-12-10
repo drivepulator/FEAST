@@ -134,13 +134,28 @@ final class Store: ObservableObject {
 
     // MARK: Today
 
+    /// The day's training: your week, with what FIGHT and LIFT logged or planned taking its place.
     func training(on day: Date) -> [TrainingSession] {
-        FamilyLink.training(on: day, file: family)
+        Schedule.merged(own: Schedule.sessions(on: day, week: profile?.week ?? []),
+                        family: FamilyLink.training(on: day, file: family))
     }
 
     func targets(on day: Date) -> DayTargets? {
         guard let p = profile else { return nil }
         return Targets.day(p, sessions: training(on: day))
+    }
+
+    /// Today's meals, timed around training, re-shared as you eat.
+    func mealPlan(on day: Date, now: Date = Date()) -> [PlannedMeal] {
+        guard let p = profile, let t = targets(on: day) else { return [] }
+        return MealPlan.day(day, now: now, sessions: training(on: day), targets: t,
+                            entries: FoodLog.day(entries, day), bodyWeight: p.bodyWeight,
+                            wakeHour: p.wake, bedHour: p.bed)
+    }
+
+    /// LIFT's shared week (it knows your kickboxing classes and gym days), to start your week from.
+    var liftWeek: [WeeklySession] {
+        Schedule.week(fromUpcoming: family?.apps[FamilyLink.lift]?.upcoming ?? [])
     }
 
     // MARK: Family

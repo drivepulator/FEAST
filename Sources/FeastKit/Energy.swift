@@ -20,8 +20,32 @@ struct TrainingSession: Codable, Hashable, Identifiable {
             case .cardio: return "figure.run"
             }
         }
+        /// Sessions in the same group are the same thing seen by two apps (kickboxing and sparring are one group).
+        var group: Int {
+            switch self {
+            case .gym: return 0
+            case .kickboxing, .sparring: return 1
+            case .cardio: return 2
+            }
+        }
     }
-    enum Intensity: String, Codable { case easy, moderate, hard }
+    enum Intensity: String, Codable, CaseIterable {
+        case easy, moderate, hard
+        var name: String {
+            switch self {
+            case .easy: return "Light"
+            case .moderate: return "Moderate"
+            case .hard: return "Hard"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .easy: return "Technique, drills, mobility"
+            case .moderate: return "Pads, bag, a normal class"
+            case .hard: return "Sparring, conditioning, heavy lifting"
+            }
+        }
+    }
 
     var start: Date
     var minutes: Double
@@ -29,7 +53,7 @@ struct TrainingSession: Codable, Hashable, Identifiable {
     var intensity: Intensity
     /// Done (true) or still planned.
     var done: Bool
-    /// "LIFT", "FIGHT", "Apple Health".
+    /// "LIFT", "FIGHT", "Your week".
     var from: String
     /// Measured energy when a watch recorded it (kcal, active only).
     var activeKcal: Double?

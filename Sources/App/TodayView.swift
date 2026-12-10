@@ -7,6 +7,7 @@ struct TodayView: View {
     @State private var editing: Entry?
     @State private var showWhy = false
     @State private var weighIn: Double?
+    @State private var showWeek = false
 
     var body: some View {
         NavigationStack {
@@ -15,16 +16,16 @@ struct TodayView: View {
                 let entries = FoodLog.day(store.entries, now)
                 let eaten = FoodLog.totals(entries)
                 let sessions = store.training(on: now)
+                let plan = store.mealPlan(on: now, now: now)
                 ScrollView {
                     VStack(spacing: 16) {
-                        if let t = store.targets(on: now), let p = store.profile {
+                        if let t = store.targets(on: now) {
                             summary(t, eaten)
                             if !t.warnings.isEmpty { warnings(t.warnings) }
                             training(sessions, t)
-                            coach(Timing.next(now: now, sessions: sessions, targets: t, eaten: eaten, bodyWeight: p.bodyWeight,
-                                              lastProteinMeal: entries.last(where: { $0.nutrients.protein >= 15 })?.date))
+                            coach(MealPlan.next(plan, now: now), now: now)
                         }
-                        timeline(entries, sessions, now)
+                        timeline(entries, sessions, plan, now)
                         waterCard(now)
                         if !store.weighIns.contains(where: { Calendar.current.isDateInToday($0.date) }) { weighInCard }
                     }
@@ -36,6 +37,12 @@ struct TodayView: View {
             .familyToolbar()
             .sheet(item: $editing) { e in EntryEditView(entry: e).presentationDetents([.medium, .large]) }
             .sheet(isPresented: $showWhy) { WhyView().presentationDetents([.medium, .large]) }
+            .sheet(isPresented: $showWeek) {
+                NavigationStack {
+                    TrainingWeekScreen()
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showWeek = false } } }
+                }
+            }
         }
     }
 
@@ -88,9 +95,15 @@ struct TodayView: View {
                 }
             }
             if sessions.isEmpty {
-                Text(FamilyLinkIO.isAvailable ? "No training from FIGHT or LIFT today." : "Open FIGHT or LIFT once to link your training.")
+                Text(store.profile?.week.isEmpty ?? true ? "Add your kickboxing, sparring and gym times, and FEAST plans your meals around them."
+                     : "Nothing planned today. Meals are spread evenly.")
                     .font(.subheadline).foregroundStyle(.secondary)
-            } else {
+            }
+            if store.profile?.week.isEmpty ?? true {
+                Button { showWeek = true } label: { Label("Set up my training week", systemImage: "calendar.badge.plus") }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+            if !sessions.isEmpty {
                 ForEach(sessions) { s in
                     HStack(spacing: 12) {
                         Image(systemName: s.kind.symbol).font(.title3).foregroundStyle(Theme.accent).frame(width: 30)
@@ -111,22 +124,38 @@ struct TodayView: View {
 
     // MARK: Coach
 
-    private func coach(_ a: MealAdvice) -> some View {
+    private func coach(_ m: PlannedMeal?, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("NEXT · COACH").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
-            Text(a.title).font(.title3.weight(.bold))
-            Text(a.detail).font(.subheadline).foregroundStyle(.secondary)
-            if a.protein > 0 || a.carbs > 0 {
+            HStack {
+                Text("NEXT MEAL · COACH").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
+                Spacer()
+                if let m { Text(when(m.time, now)).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(.secondary) }
+            }
+            if let m {
+                Label(m.kind.name, systemImage: m.kind.symbol).font(.title3.weight(.bold))
+                Text(m.detail).font(.subheadline).foregroundStyle(.secondary)
                 HStack(spacing: 14) {
-                    if a.protein > 0 { target("\(Int(a.protein)) g", "protein", Theme.protein) }
-                    if a.carbs > 0 { target("\(Int(a.carbs)) g", "carbs", Theme.carbs) }
-                    if a.lowFatFibre { target("low", "fat & fibre", .secondary) }
+                    if m.protein >= 1 { target("\(Int(m.protein.rounded())) g", "protein", Theme.protein) }
+                    if m.carbs >= 1 { target("\(Int(m.carbs.rounded())) g", "carbs", Theme.carbs) }
+                    if m.lowFatFibre { target("low", "fat & fibre", .secondary) }
+                    else if m.fat >= 1 { target("\(Int(m.fat.rounded())) g", "fat", Theme.fat) }
                 }
-                Button { nav.logAt = .now } label: { Label("Log a meal", systemImage: "plus") }
-                    .buttonStyle(PrimaryButtonStyle())
+                Button { nav.logAt = .now } label: {
+                    Label("Log it", systemImage: "plus")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+            } else {
+                Text("That's today's meals. Water if you're thirsty.").font(.title3.weight(.bold))
             }
         }
         .card()
+    }
+
+    private func when(_ t: Date, _ now: Date) -> String {
+        let min = Int(t.timeIntervalSince(now) / 60)
+        if min <= 5 { return "now" }
+        if min < 60 { return "\(t.clock) · in \(min) min" }
+        return "\(t.clock) · in \(min / 60) h \(min % 60 > 0 ? "\(min % 60) min" : "")"
     }
 
     private func target(_ v: String, _ l: String, _ c: Color) -> some View {
@@ -138,15 +167,16 @@ struct TodayView: View {
 
     // MARK: Timeline
 
-    private func timeline(_ entries: [Entry], _ sessions: [TrainingSession], _ now: Date) -> some View {
+    private func timeline(_ entries: [Entry], _ sessions: [TrainingSession], _ plan: [PlannedMeal], _ now: Date) -> some View {
         let byHour = FoodLog.byHour(entries)
         let cal = Calendar.current
         let nowHour = cal.component(.hour, from: now)
         return VStack(alignment: .leading, spacing: 0) {
             SectionTitle("Hour by hour").padding(.bottom, 8)
-            ForEach(Array(FoodLog.hours(for: entries, now: now)), id: \.self) { h in
+            ForEach(Array(hours(entries, plan, now)), id: \.self) { h in
                 let items = byHour[h] ?? []
                 let training = sessions.filter { cal.component(.hour, from: $0.start) == h }
+                let planned = plan.filter { !$0.done && $0.kind != .during && cal.component(.hour, from: $0.time) == h }
                 HStack(alignment: .top, spacing: 10) {
                     Text(String(format: "%02d", h))
                         .font(.caption.weight(h == nowHour ? .heavy : .regular).monospacedDigit())
@@ -162,7 +192,8 @@ struct TodayView: View {
                                 .background(Theme.accent.opacity(s.done ? 0.9 : 0.45), in: RoundedRectangle(cornerRadius: 8))
                         }
                         ForEach(items) { e in entryRow(e) }
-                        if items.isEmpty && training.isEmpty {
+                        ForEach(planned) { m in plannedRow(m, now) }
+                        if items.isEmpty && training.isEmpty && planned.isEmpty {
                             Button { nav.logAt = LogTime(date: at(hour: h, on: now)) } label: {
                                 HStack { Spacer() }.frame(height: 30).contentShape(Rectangle())
                             }
@@ -190,6 +221,36 @@ struct TodayView: View {
             }
         }
         .card()
+    }
+
+    /// The timeline's hours: the usual 6–23, widened by what's logged and planned.
+    private func hours(_ entries: [Entry], _ plan: [PlannedMeal], _ now: Date) -> ClosedRange<Int> {
+        let base = FoodLog.hours(for: entries, now: now)
+        let ph = plan.map { Calendar.current.component(.hour, from: $0.time) }
+        return min(base.lowerBound, ph.min() ?? 23)...max(base.upperBound, ph.max() ?? 0)
+    }
+
+    /// A meal still to come: dashed, with its macros. Tap to log at its time.
+    private func plannedRow(_ m: PlannedMeal, _ now: Date) -> some View {
+        Button { nav.logAt = LogTime(date: m.time < now ? now : m.time) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: m.kind.symbol).foregroundStyle(Theme.accent).frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(m.time.clock) · \(m.kind.name)").font(.subheadline.weight(.semibold))
+                    HStack(spacing: 6) {
+                        MacroLine(n: Nutrients(kcal: m.kcal, protein: m.protein, carbs: m.carbs, fat: m.fat))
+                        if m.lowFatFibre { Text("low fat").font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                Spacer()
+                Text("\(Int(m.kcal.rounded()))").font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .padding(10)
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent.opacity(0.6), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Planned \(m.kind.name) at \(m.time.clock): \(Int(m.protein)) grams protein, \(Int(m.carbs)) grams carbs. Tap to log.")
     }
 
     private func entryRow(_ e: Entry) -> some View {
@@ -300,8 +361,22 @@ struct WhyView: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
+                    if let p = store.profile, !p.week.isEmpty {
+                        let w = Schedule.summary(p.week)
+                        Section("Your training week") {
+                            LabeledContent("Fight sessions", value: "\(w.fightSessions) · \(String(format: "%.1f", w.fightHours)) h")
+                            LabeledContent("Gym and runs", value: "\(w.sessions - w.fightSessions)")
+                            LabeledContent("Hard sessions", value: "\(w.hardSessions)")
+                            Text("Each day is set from that day's sessions: what they burn (Compendium METs) and how much carbs they need (3–5 g/kg on light days up to 8–12 on very big ones). FIGHT and LIFT replace a matching session with what you actually did.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    Section("Meal times") {
+                        Text("Before training: a meal 2–3 h out with about 1 g of carbs per kg for each hour before, low in fat and fibre. During sessions over an hour: about 30 g of carbs an hour. After: 0.3 g/kg protein and 1–1.2 g/kg carbs within an hour. Protein spread over meals 3–5 h apart, and some before bed.")
+                            .font(.subheadline)
+                    }
                     Section("Sources") {
-                        Text("Mifflin–St Jeor 1990 · Cunningham 1980 · FAO/WHO/UNU 2004 · Compendium of Physical Activities · Morton 2018 · Helms 2014 · ACSM/AND/DC 2016 · Hall 2007 · IOC REDs 2023")
+                        Text("Mifflin–St Jeor 1990 · Cunningham 1980 · FAO/WHO/UNU 2004 · Compendium of Physical Activities · Morton 2018 · Helms 2014 · ACSM/AND/DC 2016 · Jeukendrup 2014 · Moore 2015 · Burke 2017 · Areta 2013 · Res 2012 · Hall 2007 · IOC REDs 2023")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

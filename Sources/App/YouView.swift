@@ -28,6 +28,16 @@ struct YouView: View {
                         }
                     }
                     Section {
+                        NavigationLink {
+                            TrainingWeekScreen()
+                        } label: {
+                            let w = Schedule.summary(p.week)
+                            LabeledContent("Training week", value: p.week.isEmpty ? "Not set" : "\(w.sessions) sessions · \(String(format: "%.1f", w.hours)) h")
+                        }
+                    } header: { Text("Training") } footer: {
+                        Text("Your kickboxing, sparring, gym and runs, with times. Each day's food and meal times are planned around them.")
+                    }
+                    Section {
                         Picker("Day to day", selection: bind(p, \.lifestyle)) {
                             ForEach(Lifestyle.allCases) { Text($0.name).tag($0) }
                         }
