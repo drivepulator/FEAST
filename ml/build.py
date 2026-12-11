@@ -192,7 +192,7 @@ def wikidata_dishes():
                  headers={"Accept": "text/csv", "Content-Type": "application/x-www-form-urlencoded"})
     best = {}
     for row in csv.DictReader(io.StringIO(text)):
-        en = clean(row["en"])
+        en = clean(re.sub(r"\s+as (a )?food$", "", row["en"], flags=re.I))
         if WIKI_SKIP.search(en) or len(en) > 40 or re.search(r"\d|\(", en):
             continue
         k = key(en)

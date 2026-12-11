@@ -186,3 +186,12 @@ def install():
     import coremltools.models.utils as u
     u._create_mlpackage = _create_mlpackage
     m._create_mlpackage = _create_mlpackage
+    # The weight file's path inside the model is built with os.path.join, which gives
+    # "@model_path/weights\weight.bin" on Windows; Core ML needs forward slashes.
+    import coremltools.converters.mil.backend.mil.load as load
+    original = load.create_file_value_tensor
+
+    def create_file_value_tensor(file_name, offset, dim, data_type):
+        return original(file_name=file_name.replace("\\", "/"), offset=offset, dim=dim, data_type=data_type)
+
+    load.create_file_value_tensor = create_file_value_tensor
