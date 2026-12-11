@@ -4,7 +4,7 @@ How FEAST works and how its code is laid out. Read this before changing code, an
 
 ## In one paragraph
 
-FEAST is an on-device food log and fuelling coach for fighters. You give it your training week (every kickboxing class, sparring session, lift and run, with times). Each day it works out a calorie and macro target from your body, your everyday activity and that day's training, and lays out the day's meals around each session: before, during and after. Sessions logged or planned in FIGHT and LIFT (through the family file) take the place of a matching one in your week. Foods come from built-in USDA basics, Open Food Facts (barcode and search) or a photo of the nutrition label read on the phone. All data is JSON files in Application Support. There is no account and no server.
+FEAST is an on-device food log and fuelling coach for fighters. You give it your training week (every kickboxing class, sparring session, lift and run, with times). Each day it works out a calorie and macro target from your body, your everyday activity and that day's training, and lays out the day's meals around each session: before, during and after. Sessions logged or planned in FIGHT and LIFT (through the family file) take the place of a matching one in your week. Foods come from built-in USDA basics, Open Food Facts (barcode and search), a photo of the nutrition label read on the phone, or a photo of the food itself, recognised on the phone by FEAST's own food model. All data is JSON files in Application Support. There is no account and no server.
 
 ## Layout
 
@@ -12,11 +12,13 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 |---|---|
 | `Sources/FeastKit/` | Pure logic with no UI: maths, rules, parsers. Compiled into both the app and the test target. |
 | `Sources/App/` | SwiftUI screens, `Store`, HealthKit, the barcode scanner, label OCR, sounds. |
+| `Sources/App/FoodModel/` | The food photo model, made by `ml/build.py`: `FoodCLIP.mlpackage` (image encoder; Xcode compiles it to `FoodCLIP.mlmodelc`), `food-vocab.json` and `food-vocab.bin` (the names and their vectors). Bundled into the app and the tests. Never edit by hand. |
+| `ml/` | The Python that makes the food model (`build.py`, optional `finetune.py`), the name lists in `ml/vocab/`, and `ml/README.md`. Not part of the app build. |
 | `Sources/App/Family/` | `FamilyUI.swift`, `HoldCountdown.swift`. **Copies of LIFT's originals** (`scripts/sync-family-ui.sh ../feast` in LIFT). Never edit them here. |
 | `Sources/Shared/` | `MealsSnapshot.swift`: today's planned meals for the widget, written by the app to `feast-today.json` in the App Group. Compiled into the app and the widget. |
 | `Sources/Widget/` | `FeastWidget.swift`: the **Next meal** widget (small, medium, lock-screen rectangular and inline). Timeline entries now, as each meal's window closes (time + 45 min) and at midnight. |
 | `Config/FEAST.entitlements`, `Config/FEASTWidget.entitlements` | HealthKit and the App Group `group.com.shon.family` for the app; the App Group only for the widget. |
-| `Tests/FEASTTests/` | XCTest: `FoodDataTests` (barcodes, Open Food Facts, label parser, search, nutrients), `ScienceTests` (energy, targets), `MealPlanTests` (training week, meal plan), `LogAndFamilyTests` (family file, food log, body weight), `LearnAndLogTests` (weight trend, check-in, shortcuts, typed descriptions, photo labels, water and fibre). |
+| `Tests/FEASTTests/` | XCTest: `FoodDataTests` (barcodes, Open Food Facts, label parser, search, nutrients), `ScienceTests` (energy, targets), `MealPlanTests` (training week, meal plan), `LogAndFamilyTests` (family file, food log, body weight), `LearnAndLogTests` (weight trend, check-in, shortcuts, typed descriptions, photo labels, water and fibre), `FoodVocabTests` (half floats, the vocab file format, ranking) and `FoodModelFilesTests` (the bundled names load; Core ML on the simulator gives PyTorch's embedding for `Resources/food-check.png`). |
 | `project.yml` | XcodeGen. The `.xcodeproj` isn't committed. |
 | `.github/workflows/build.yml` | macOS CI on every push: tests on a simulator, an unsigned Release build, Info.plist key checks (including the widget's extension point), ad-hoc codesign of the widget and then the app with their entitlements, and a `FEAST-IPA` artifact. |
 
@@ -38,6 +40,7 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | `Log.swift` | `FoodLog` | Day filter, totals, hour buckets, the timeline's hours (6–23, widened by entries), recent foods, usual amounts, daily totals for Progress. `goTos`: a food logged on 2+ earlier days within 90 min of this time, over 6 weeks. `meals`: entries within 45 min of each other. `copyable`: yesterday's meals and the same weekday last week. |
 | `Adaptive.swift` | `WeightTrend`, `CheckIn`, `Adaptive` | See "Learning your burn" below. |
 | `Describe.swift` | `Describe`, `PhotoLabels` | Typed logging with no model: splits on `, ; + and with עם` and new lines (decimal commas kept), reads grams, kg, ml, litres, counts, number words and `2x` in English and Hebrew, then matches each line with `FoodSearch` (English plurals made singular). Amount: grams if given, else count × the first serving (100 g without one), else the usual amount. `PhotoLabels.queries` turns Vision classifier labels into searches: confidence ≥ 0.1, generic labels (food, dish, plate…) dropped, at most 5. |
+| `FoodVocab.swift` | `FoodVocab` | The food model's names. `food-vocab.json` = `{model, dim, scale, names: [{en, he?}]}`, `food-vocab.bin` = `names × dim` float16 little-endian, rows of length 1. `top`: cosine with the normalised photo embedding × `scale` (the model's logit scale), softmax over the whole list, best first. |
 | `FamilyLink.swift` | `FamilyFile`, `FamilyEntry`, `FamilySession`, `FamilyPlannedSession`, `FamilyLink` | The family contract. See below. |
 
 ## The App folder
@@ -49,7 +52,7 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | `TodayView.swift` | The one main screen: kcal left and macro bars (tap → `WhyView`), the weekly check-in card when one is due, warnings, training today, the coach card (the next planned meal), the hourly timeline with planned meals as dashed rows (tap to log), water against the day's target, the morning weigh-in, and "Not everything logged today" at the end of the timeline. Long-press an entry to have it again or save its meal. |
 | `TrainingWeekView.swift` | `TrainingWeekEditor` (a row per weekday, + to add; a new session can go on several days at once; wake and bed time; "Copy my week from LIFT"), used in onboarding and as `TrainingWeekScreen` from You. |
 | `LogSheet.swift` | Search (local + Open Food Facts after 450 ms); scan (barcode, then label photo); photo of your food; type what you ate; quick add; "usually around this time"; saved meals and yesterday's or last week's meals; recent. Adding keeps the sheet open (a tick on the row, **Done · N** to close), so several foods go in at once. |
-| `QuickLogViews.swift` | `FoodClassifier` (Vision `VNClassifyImageRequest`, on the phone, no network), `FoodPhotoView` ("Looks like" chips, then local and Open Food Facts matches; you set the amount), `DescribeView` (lines matched as you type, each with a grams stepper and a tap to change the food), `FoodPickerSheet`. |
+| `QuickLogViews.swift` | `FoodClassifier` (FEAST's food model when bundled, else Vision `VNClassifyImageRequest`; on the phone, no network), `FoodModel` (`FoodCLIP` through `VNCoreMLRequest`, centre crop, then `FoodVocab.top`: the best name always, others at 3 % chance or more, up to 5), `FoodPhotoView` ("Looks like" chips, then local and Open Food Facts matches; you set the amount), `DescribeView` (lines matched as you type, each with a grams stepper and a tap to change the food), `FoodPickerSheet`. |
 | `FoodViews.swift` | `FoodAmountView` (serving chips, grams, time, **Add**), `LabelEntryView`, `QuickAddView`, `EntryEditView`. |
 | `Scanner.swift` | VisionKit `DataScannerViewController` (EAN-13/8, UPC-E, Code 128), photo picker, Vision OCR grouped into rows (right-to-left when Hebrew). |
 | `FoodLookup.swift` | Barcode: your saved foods first, then Open Food Facts. `found` / `notFound` / `offline`; anything but `found` goes to the label photo. |
@@ -110,6 +113,15 @@ The formula is a starting point. Once a week (first after two weeks) Today shows
 - Fibre: 14 g per 1,000 kcal (IOM 2005). Sodium is shown, not capped.
 
 Not in v1, on purpose: fight-week water and sodium manipulation. It only appears later, and only with a coach or dietitian involved.
+
+## The food photo model
+
+Zero-shot CLIP (Radford 2021): the photo and every food name go into one vector space, and the nearest names win, so a food is recognised once its name is in a list, with no training on photos of it.
+
+- Model: MobileCLIP2-S2 (Apple 2025, `open_clip` `dfndr2b`), chosen over MobileCLIP-S2 for higher zero-shot accuracy at the same size. Image encoder only on the phone (36 M parameters, float16, 256 × 256, centre crop); the text vectors are made once on a computer.
+- Names: about 8,900, from the built-in foods, `ml/vocab/extra.tsv`, Food-101, Wikidata dishes on 8+ Wikipedias and filtered Open Food Facts categories; Hebrew where known. Each is the mean of five prompt templates (prompt ensembling, Radford 2021).
+- Optional fine-tuning on Food-101 with WiSE-FT weight averaging (Wortsman 2022), checked on foods outside Food-101 so it never knows the rest worse. `ml/README.md` has the steps and the last results.
+- The guess only picks a search: you choose the match and set the amount. The model never estimates weight.
 
 ## The family contract
 

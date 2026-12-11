@@ -23,8 +23,17 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Sources/App
+        excludes: ["FoodModel/**"]
       - path: Sources/Shared
       - path: Sources/FeastKit
+      # The food photo model from ml/build.py. The .mlpackage is one item that Xcode compiles to FoodCLIP.mlmodelc.
+      - path: Sources/App/FoodModel/FoodCLIP.mlpackage
+        type: file
+        buildPhase: sources
+      - path: Sources/App/FoodModel/food-vocab.json
+        buildPhase: resources
+      - path: Sources/App/FoodModel/food-vocab.bin
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shon.feast
@@ -60,6 +69,14 @@ targets:
     sources:
       - path: Tests/FEASTTests
       - path: Sources/FeastKit
+      # The same model files, so the tests can check Core ML against PyTorch (Resources/food-check.*).
+      - path: Sources/App/FoodModel/FoodCLIP.mlpackage
+        type: file
+        buildPhase: sources
+      - path: Sources/App/FoodModel/food-vocab.json
+        buildPhase: resources
+      - path: Sources/App/FoodModel/food-vocab.bin
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shon.feast.tests

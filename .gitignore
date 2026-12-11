@@ -24,3 +24,9 @@ xcuserdata/
 .DS_Store
 
 CLAUDE.local.md
+
+# Food model (ml/README.md)
+ml/.venv/
+ml/.venv-build/
+ml/out/
+__pycache__/
