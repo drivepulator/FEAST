@@ -152,7 +152,7 @@ def main():
     labels = np.array(food["validation"]["label"])
     pick = np.concatenate([np.where(labels == c)[0][: args.eval_per_class] for c in range(len(names))])
     test = HFImages(food["validation"].select(pick.tolist()), transforms(norm.mean, norm.std, False))
-    dl = dict(batch_size=128, num_workers=args.workers, pin_memory=True, persistent_workers=True)
+    dl = dict(batch_size=128, num_workers=args.workers, pin_memory=True)
     test_loader = torch.utils.data.DataLoader(test, **dl)
     unseen_loader = torch.utils.data.DataLoader(unseen, **dl)
 
@@ -168,7 +168,7 @@ def main():
 
     train = HFImages(food["train"], transforms(norm.mean, norm.std, True))
     loader = torch.utils.data.DataLoader(train, batch_size=args.batch, shuffle=True, drop_last=True,
-                                         num_workers=args.workers, pin_memory=True, persistent_workers=True)
+                                         num_workers=args.workers, pin_memory=True)
     steps = int(len(loader) * args.epochs)
     warmup = min(500, steps // 10)
     params = [p for p in visual.parameters() if p.requires_grad]
@@ -217,3 +217,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+    sys.stdout.flush()
+    # The ROCm runtime on Windows can hang while shutting down; everything is saved by now.
+    os._exit(0)

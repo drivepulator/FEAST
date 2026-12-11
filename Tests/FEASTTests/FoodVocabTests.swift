@@ -58,7 +58,8 @@ final class FoodVocabTests: XCTestCase {
         // Length doesn't matter: the photo embedding is normalised first.
         let top = v.top([3, 1], k: 3)
         XCTAssertEqual(top.map(\.name.en), ["apple", "cheese", "bread"])
-        let cos: [Float] = [3 / 10.squareRoot(), (3 * s + s) / 10.squareRoot(), 1 / 10.squareRoot()]
+        let root10 = Float(10).squareRoot()
+        let cos: [Float] = [3 / root10, (3 * s + s) / root10, 1 / root10]
         let e = cos.map { exp(10 * $0) }
         let total = e.reduce(0, +)
         XCTAssertEqual(top[0].chance, e[0] / total, accuracy: 1e-5)
