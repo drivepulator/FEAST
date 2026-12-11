@@ -118,9 +118,9 @@ Not in v1, on purpose: fight-week water and sodium manipulation. It only appears
 
 Zero-shot CLIP (Radford 2021): the photo and every food name go into one vector space, and the nearest names win, so a food is recognised once its name is in a list, with no training on photos of it.
 
-- Model: MobileCLIP2-S2 (Apple 2025, `open_clip` `dfndr2b`), chosen over MobileCLIP-S2 for higher zero-shot accuracy at the same size. Image encoder only on the phone (36 M parameters, float16, 256 × 256, centre crop); the text vectors are made once on a computer.
+- Model: MobileCLIP2-S2 (Apple 2025, `open_clip` `dfndr2b`), chosen over MobileCLIP-S2 for higher zero-shot accuracy at the same size (91.1 vs 89.7 % on Food-101, 71.2 vs 70.8 % on 178 other foods). Image encoder only on the phone (36 M parameters, float16, 256 × 256, centre crop); the text vectors are made once on a computer.
 - Names: about 8,900, from the built-in foods, `ml/vocab/extra.tsv`, Food-101, Wikidata dishes on 8+ Wikipedias and filtered Open Food Facts categories; Hebrew where known. Each is the mean of five prompt templates (prompt ensembling, Radford 2021).
-- Optional fine-tuning on Food-101 with WiSE-FT weight averaging (Wortsman 2022), checked on foods outside Food-101 so it never knows the rest worse. `ml/README.md` has the steps and the last results.
+- Fine-tuned on Food-101 with WiSE-FT weight averaging (Wortsman 2022): 30 % fine-tuned, 70 % original, which gains on Food-101 (92.3 %) and keeps the other foods (71.1 %), where the fine-tuned model alone drops to 66 %. `ml/README.md` has the steps and the full results.
 - The guess only picks a search: you choose the match and set the amount. The model never estimates weight.
 
 ## The family contract

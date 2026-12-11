@@ -59,7 +59,20 @@ PyTorch embedding. `FoodModelFilesTests` runs the Core ML model on the simulator
 `finetune.py` trains the image encoder on Food-101 against the fixed text vectors of the 101 names, then
 averages every weight with the original (WiSE-FT, Wortsman et al. 2022). The average keeps most of the gain
 on the trained foods without forgetting the rest; it is checked on Food-101 and on the 98 foods of Food
-Vision 199 that Food-101 doesn't have, and the best averaging weight that doesn't lose on those is saved.
+Vision 199 whose names aren't Food-101's (178 foods), and the best averaging weight that doesn't lose on those is saved.
+
+Last run (11 December 2026, AMD RX 9060 XT, 2 epochs, about 2.5 hours), top-1 accuracy:
+
+| Image encoder | Food-101 (50 test photos per dish) | 178 other foods |
+|---|---|---|
+| MobileCLIP-S2, original | 89.7 % | 70.8 % |
+| MobileCLIP2-S2, original | 91.1 % | 71.2 % |
+| MobileCLIP2-S2, fine-tuned | 91.8 % | 66.1 % |
+| MobileCLIP2-S2, averaged 0.3 (shipped) | 92.3 % | 71.1 % |
+| averaged 0.5 / 0.7 | 92.6 % / 92.6 % | 70.3 % / 69.2 % |
+
+These are choices among one set of names at a time; in the app all 8,900 names compete, so the first guess
+is right less often, which is why FEAST shows up to five.
 
 ```powershell
 # GPU environment. AMD Radeon RX 9000 (ROCm preview wheels for Windows):
