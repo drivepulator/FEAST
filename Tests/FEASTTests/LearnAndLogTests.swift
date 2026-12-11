@@ -186,6 +186,7 @@ final class DescribeTests: XCTestCase {
         XCTAssertEqual(Describe.singular("berries"), "berry")
         XCTAssertEqual(Describe.singular("tomatoes"), "tomato")
         XCTAssertEqual(Describe.singular("hummus"), "hummus")
+        XCTAssertEqual(Describe.singular("couscous"), "couscous")
     }
 
     func testMatchUsesServingsOrGrams() throws {

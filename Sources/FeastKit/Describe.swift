@@ -76,7 +76,7 @@ enum Describe {
             let w = String(w)
             if w.hasSuffix("ies"), w.count > 4 { return String(w.dropLast(3)) + "y" }
             if w.hasSuffix("oes"), w.count > 4 { return String(w.dropLast(2)) }
-            if w.hasSuffix("s"), !w.hasSuffix("ss"), w.count > 3 { return String(w.dropLast()) }
+            if w.hasSuffix("s"), !["ss", "us", "is"].contains(where: w.hasSuffix), w.count > 3 { return String(w.dropLast()) }
             return w
         }.joined(separator: " ")
     }
