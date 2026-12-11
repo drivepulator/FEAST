@@ -1,12 +1,24 @@
 import SwiftUI
 import Vision
+import CoreML
 import UIKit
 
 // MARK: - Photo of your food
 
-/// Recognises the food in a photo with the phone's own image classifier (Vision, offline, nothing
-/// uploaded). It suggests what the food is; you pick the match and set the amount.
+/// Recognises the food in a photo, on the phone (nothing is uploaded). When FEAST ships with its own
+/// food model (`FoodCLIP.mlmodelc` plus `food-vocab.json` / `.bin`, made by `ml/build.py`) the photo is
+/// matched against thousands of food names; without it, Apple's built-in image classifier is used.
+/// It suggests what the food is; you pick the match and set the amount.
 enum FoodClassifier {
+    /// Search words for the likely foods, best first.
+    static func guesses(in image: UIImage) async -> [String] {
+        if let model = FoodModel.shared {
+            let top = await model.top(in: image)
+            if !top.isEmpty { return top }
+        }
+        return PhotoLabels.queries(await labels(in: image))
+    }
+
     static func labels(in image: UIImage) async -> [(identifier: String, confidence: Float)] {
         guard let cg = image.cgImage else { return [] }
         let orientation = CGImagePropertyOrientation(image.imageOrientation)
@@ -23,6 +35,51 @@ enum FoodClassifier {
                 }
             }
         }
+    }
+}
+
+/// FEAST's own food model: an image encoder (MobileCLIP, converted to Core ML) and the food-name list.
+/// Loaded on first use and kept; a photo takes a few hundredths of a second on the Neural Engine.
+final class FoodModel {
+    static let shared: FoodModel? = FoodModel()
+
+    private let model: VNCoreMLModel
+    private let vocab: FoodVocab
+
+    private init?() {
+        guard let modelURL = Bundle.main.url(forResource: "FoodCLIP", withExtension: "mlmodelc"),
+              let jsonURL = Bundle.main.url(forResource: "food-vocab", withExtension: "json"),
+              let binURL = Bundle.main.url(forResource: "food-vocab", withExtension: "bin"),
+              let json = try? Data(contentsOf: jsonURL), let bin = try? Data(contentsOf: binURL),
+              let vocab = FoodVocab.load(json: json, bin: bin),
+              let ml = try? MLModel(contentsOf: modelURL),
+              let model = try? VNCoreMLModel(for: ml) else { return nil }
+        self.model = model
+        self.vocab = vocab
+    }
+
+    func top(in image: UIImage, k: Int = 5) async -> [String] {
+        guard let cg = image.cgImage else { return [] }
+        let orientation = CGImagePropertyOrientation(image.imageOrientation)
+        let embedding: [Float] = await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let request = VNCoreMLRequest(model: self.model)
+                request.imageCropAndScaleOption = .centerCrop
+                let handler = VNImageRequestHandler(cgImage: cg, orientation: orientation)
+                do {
+                    try handler.perform([request])
+                    guard let array = (request.results?.first as? VNCoreMLFeatureValueObservation)?.featureValue.multiArrayValue else {
+                        cont.resume(returning: []); return
+                    }
+                    cont.resume(returning: (0..<array.count).map { array[$0].floatValue })
+                } catch {
+                    cont.resume(returning: [])
+                }
+            }
+        }
+        // Keep guesses that have a real chance; the best one always shows.
+        let ranked = vocab.top(embedding, k: k)
+        return ranked.enumerated().filter { $0.offset == 0 || $0.element.chance >= 0.03 }.map { $0.element.name.en }
     }
 }
 
@@ -122,8 +179,7 @@ struct FoodPhotoView: View {
         thinking = true
         chosen = nil
         online = []
-        let labels = await FoodClassifier.labels(in: img)
-        guesses = PhotoLabels.queries(labels)
+        guesses = await FoodClassifier.guesses(in: img)
         thinking = false
         if let first = guesses.first { choose(first) }
         Feedback.play(guesses.isEmpty ? .warning : .scanned)
