@@ -27,7 +27,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>FEAST can read a nutrition label from a photo you pick.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>FEAST reads your body weight so your targets stay right.</string>
+	<string>FEAST reads your body weight, and cycle start dates if you track them, so your targets stay right.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>FEAST saves what you eat and drink and your weigh-ins to Apple Health.</string>
 	<key>UIApplicationSceneManifest</key>

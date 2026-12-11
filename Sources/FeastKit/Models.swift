@@ -51,6 +51,20 @@ struct Food: Codable, Hashable, Identifiable {
     }
 }
 
+// MARK: - Saved meals
+
+/// A meal you eat often, logged in one tap. Its items are stored as they were logged.
+struct SavedMeal: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var name: String
+    var items: [Entry]
+
+    var totals: Nutrients { Nutrients.sum(items.map(\.nutrients)) }
+
+    /// New entries at `date`, keeping the gaps between the items.
+    func entries(at date: Date) -> [Entry] { FoodLog.copy(items, to: date) }
+}
+
 // MARK: - The log
 
 /// One thing eaten, with its nutrients worked out when it was logged (so editing a food later
@@ -166,6 +180,10 @@ struct Profile: Codable, Equatable {
     /// When you usually get up and go to bed (hour of the day), for meal times.
     var wakeHour: Int?
     var bedHour: Int?
+    /// Your burn outside training (kcal a day), learned from your log and weight at weekly check-ins.
+    /// Nil until the first check-in is accepted; the formula is used until then.
+    var learnedBaseline: Double?
+    var lastCheckIn: Date?
 
     var week: [WeeklySession] { schedule ?? [] }
     var wake: Int { min(max(wakeHour ?? 7, 4), 11) }
@@ -194,6 +212,8 @@ struct WeighIn: Codable, Hashable, Identifiable {
     var date: Date
     var kg: Double
     var source: Source
+    /// Set on a reading that isn't fat or muscle (water loading, a weight cut): left out of the trend.
+    var skip: Bool?
 }
 
 enum BodyWeight {
@@ -202,7 +222,7 @@ enum BodyWeight {
         var out = old
         for w in new where w.kg > 25 && w.kg < 300 {
             if let i = out.firstIndex(where: { $0.source == w.source && calendar.isDate($0.date, inSameDayAs: w.date) }) {
-                if w.date >= out[i].date { out[i] = WeighIn(id: out[i].id, date: w.date, kg: w.kg, source: w.source) }
+                if w.date >= out[i].date { out[i] = WeighIn(id: out[i].id, date: w.date, kg: w.kg, source: w.source, skip: out[i].skip) }
             } else {
                 out.append(w)
             }

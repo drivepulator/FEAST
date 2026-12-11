@@ -8,6 +8,8 @@ struct TodayView: View {
     @State private var showWhy = false
     @State private var weighIn: Double?
     @State private var showWeek = false
+    @State private var naming: [Entry]?
+    @State private var mealName = ""
 
     var body: some View {
         NavigationStack {
@@ -21,6 +23,7 @@ struct TodayView: View {
                     VStack(spacing: 16) {
                         if let t = store.targets(on: now) {
                             summary(t, eaten)
+                            if let due = store.dueCheckIn(now: now) { checkIn(due) }
                             if !t.warnings.isEmpty { warnings(t.warnings) }
                             training(sessions, t)
                             coach(MealPlan.next(plan, now: now), now: now)
@@ -37,6 +40,16 @@ struct TodayView: View {
             .familyToolbar()
             .sheet(item: $editing) { e in EntryEditView(entry: e).presentationDetents([.medium, .large]) }
             .sheet(isPresented: $showWhy) { WhyView().presentationDetents([.medium, .large]) }
+            .alert("Save this meal", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+                TextField("Name, like \"Meal-prep box\"", text: $mealName)
+                Button("Save") {
+                    if let items = naming { store.saveMeal(name: mealName, items: items); Feedback.play(.saved) }
+                    naming = nil; mealName = ""
+                }
+                Button("Cancel", role: .cancel) { naming = nil; mealName = "" }
+            } message: {
+                Text("Log it again in one tap from +.")
+            }
             .sheet(isPresented: $showWeek) {
                 NavigationStack {
                     TrainingWeekScreen()
@@ -219,8 +232,52 @@ struct TodayView: View {
                 }
                 Divider().padding(.leading, 34)
             }
+            incompleteToggle(now).padding(.top, 10)
         }
         .card()
+    }
+
+    /// Lets FEAST skip a day you didn't fully log when it learns your burn.
+    private func incompleteToggle(_ now: Date) -> some View {
+        let off = store.isIncomplete(now)
+        return Button {
+            store.setIncomplete(now, !off)
+            Feedback.play(.selection)
+        } label: {
+            Label(off ? "Today won't count when FEAST learns your burn · Undo" : "Missed logging something? Don't learn from today",
+                  systemImage: off ? "eye.slash" : "eye")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(off ? Color.orange : Color.secondary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Check-in
+
+    private func checkIn(_ due: (estimate: Adaptive.Estimate, proposal: Double, current: Double)) -> some View {
+        let e = due.estimate
+        let direction = due.proposal > due.current ? "up" : due.proposal < due.current ? "down" : nil
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("WEEKLY CHECK-IN").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
+            Text("You burn about \(Int(e.observedBaseline)) kcal a day outside training").font(.title3.weight(.bold))
+            Text("From \(e.loggedDays) days of food (\(Int(e.intake)) kcal on average) and your weight \(e.weeklyChange < 0 ? "going down" : "going up") \(String(format: "%.2f", abs(e.weeklyChange))) kg a week\(e.cycleAligned ? ", over one full cycle" : "").")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if let direction {
+                Text("FEAST uses \(Int(due.current)) now. Moving halfway, to \(Int(due.proposal)), puts every day's target \(direction) by \(Int(abs(due.proposal - due.current))) kcal.")
+                    .font(.subheadline)
+                HStack(spacing: 10) {
+                    Button("Not now") { store.answerCheckIn(accept: false); Feedback.play(.selection) }
+                        .buttonStyle(SecondaryButtonStyle())
+                    Button("Update targets") { store.answerCheckIn(accept: true); Feedback.play(.saved) }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+            } else {
+                Text("That matches what FEAST uses. Nothing to change.").font(.subheadline)
+                Button("OK") { store.answerCheckIn(accept: true); Feedback.play(.selection) }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+        }
+        .card(tint: Theme.accent)
     }
 
     /// The timeline's hours: the usual 6–23, widened by what's logged and planned.
@@ -272,6 +329,9 @@ struct TodayView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button { relog(e) } label: { Label("Have it again now", systemImage: "arrow.clockwise") }
+            Button {
+                naming = FoodLog.meals(FoodLog.day(store.entries, e.date)).first { $0.contains { $0.id == e.id } } ?? [e]
+            } label: { Label("Save this meal", systemImage: "star") }
             Button(role: .destructive) { store.delete(e); Feedback.play(.deleted) } label: { Label("Delete", systemImage: "trash") }
         }
     }
@@ -294,11 +354,13 @@ struct TodayView: View {
 
     private func waterCard(_ now: Date) -> some View {
         let ml = store.water(on: now)
+        let target = store.waterTarget(on: now)
         return HStack(spacing: 12) {
             Image(systemName: "drop.fill").font(.title2).foregroundStyle(Theme.water)
             VStack(alignment: .leading, spacing: 0) {
                 Text(ml >= 1000 ? String(format: "%.1f L", ml / 1000) : "\(Int(ml)) ml").font(Theme.number(22))
-                Text("water today").font(.caption).foregroundStyle(.secondary)
+                Text(target.map { String(format: "of %.1f L to drink today", $0 / 1000) } ?? "water today")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if ml > 0 {
@@ -375,8 +437,16 @@ struct WhyView: View {
                         Text("Before training: a meal 2–3 h out with about 1 g of carbs per kg for each hour before, low in fat and fibre. During sessions over an hour: about 30 g of carbs an hour. After: 0.3 g/kg protein and 1–1.2 g/kg carbs within an hour. Protein spread over meals 3–5 h apart, and some before bed.")
                             .font(.subheadline)
                     }
+                    let eaten = FoodLog.totals(FoodLog.day(store.entries, Date()))
+                    Section {
+                        LabeledContent("Water to drink", value: String(format: "%.1f L", (store.waterTarget(on: Date()) ?? 0) / 1000))
+                        LabeledContent("Fibre", value: "\(Int((eaten.fiber ?? 0).rounded())) of \(Int(Targets.fibre(kcal: t.kcal))) g")
+                        LabeledContent("Sodium so far", value: "\(Int((eaten.sodium ?? 0).rounded())) mg")
+                    } header: { Text("Also today") } footer: {
+                        Text("Water: EFSA 2010 (about 80 % of daily water from drinks) plus 0.5 L per hour of training. Fibre: 14 g per 1,000 kcal; keep it low in the meal before training. Sodium: no limit around training, as sweat losses vary a lot between fighters.")
+                    }
                     Section("Sources") {
-                        Text("Mifflin–St Jeor 1990 · Cunningham 1980 · FAO/WHO/UNU 2004 · Compendium of Physical Activities · Morton 2018 · Helms 2014 · ACSM/AND/DC 2016 · Jeukendrup 2014 · Moore 2015 · Burke 2017 · Areta 2013 · Res 2012 · Hall 2007 · IOC REDs 2023")
+                        Text("Mifflin–St Jeor 1990 · Cunningham 1980 · FAO/WHO/UNU 2004 · Compendium of Physical Activities · Morton 2018 · Helms 2014 · ACSM/AND/DC 2016 · Jeukendrup 2014 · Moore 2015 · Burke 2017 · Areta 2013 · Res 2012 · Hall 2007 · Forbes 2000 · Walker 2005 · EFSA 2010 · IOM 2005 · ACSM 2007 · IOC REDs 2023")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

@@ -85,7 +85,11 @@ enum Targets {
         let baseline = Energy.baseline(p)
         let training = Energy.training(sessions, bodyWeight: p.bodyWeight)
         let burn = baseline + training
-        reasons.append("Resting burn \(Int(resting)) kcal (\(bf.measured ? "Cunningham, from your body fat" : "Mifflin–St Jeor")), × \(p.lifestyle.pal) for \(p.lifestyle.name.lowercased()) = \(Int(baseline)) kcal.")
+        if p.learnedBaseline != nil {
+            reasons.append("Your burn outside training: \(Int(baseline)) kcal, learned at your weekly check-ins from what you logged and how your weight moved (the formula said \(Int(Energy.formulaBaseline(p)))).")
+        } else {
+            reasons.append("Resting burn \(Int(resting)) kcal (\(bf.measured ? "Cunningham, from your body fat" : "Mifflin–St Jeor")), × \(p.lifestyle.pal) for \(p.lifestyle.name.lowercased()) = \(Int(baseline)) kcal. Weekly check-ins replace this with your real number.")
+        }
         if training > 0 { reasons.append("Training adds \(Int(training)) kcal today.") }
 
         var kcal = burn + goalAdjustment(p)
@@ -125,4 +129,19 @@ enum Targets {
         return DayTargets(kcal: kcal.rounded(), protein: protein.rounded(), carbs: carbs.rounded(), fat: fat.rounded(),
                           burn: burn.rounded(), trainingKcal: training.rounded(), load: load, reasons: reasons, warnings: warnings)
     }
+}
+
+// MARK: - Water and fibre
+
+extension Targets {
+    /// Drinks a day (ml). EFSA (2010) adequate total water: 2.5 L men, 2.0 L women, about 80 % of it from
+    /// drinks; plus 0.5 L for each hour of training, the low end of typical sweat rates (ACSM 2007).
+    static func water(_ p: Profile, sessions: [TrainingSession]) -> Double {
+        let base = (p.sex == .male ? 2500.0 : 2000.0) * 0.8
+        let training = sessions.map(\.minutes).reduce(0, +) / 60 * 500
+        return (base + training).rounded()
+    }
+
+    /// Fibre (g): 14 g per 1,000 kcal (Institute of Medicine 2005).
+    static func fibre(kcal: Double) -> Double { (kcal / 1000 * 14).rounded() }
 }

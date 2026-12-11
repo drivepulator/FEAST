@@ -53,6 +53,17 @@ struct YouView: View {
                         Text(p.goal == .cut ? "0.5 % a week keeps the most muscle (Garthe 2011). 1 % is the fastest FEAST plans."
                              : p.goal == .gain ? "0.25–0.5 % a week keeps fat gain small (Iraki 2019)." : "")
                     }
+                    Section {
+                        LabeledContent("Burn outside training", value: "\(Int(Energy.baseline(p))) kcal")
+                        if p.learnedBaseline != nil {
+                            LabeledContent("Formula says", value: "\(Int(Energy.formulaBaseline(p))) kcal")
+                            Button("Use the formula again") { store.resetLearnedBurn() }
+                        }
+                    } header: { Text("Your burn") } footer: {
+                        Text(p.learnedBaseline != nil
+                             ? "Learned from your log and weight at the weekly check-ins. Training is added on top each day."
+                             : "From the formula until two weeks of logging let FEAST learn your real number. Then it checks in once a week on Today.")
+                    }
                     if let d = p.fightDate {
                         Section {
                             LabeledContent("Fight", value: d.formatted(date: .abbreviated, time: .omitted))
@@ -71,7 +82,7 @@ struct YouView: View {
                     }
                     LabeledContent("FIGHT and LIFT", value: FamilyLinkIO.isAvailable ? "Linked" : "Not linked")
                 } header: { Text("Settings") } footer: {
-                    Text("Apple Health gets what you eat and drink and your weigh-ins. FIGHT and LIFT share your training, fight date and weigh-ins with FEAST on this phone.")
+                    Text("Apple Health gets what you eat and drink and your weigh-ins. FEAST reads your weight and, if you track it, the start of each cycle, so it learns your burn over a whole cycle. FIGHT and LIFT share your training, fight date and weigh-ins with FEAST on this phone.")
                 }
                 Section {
                     Button("Delete all FEAST data", role: .destructive) { confirmReset = true }

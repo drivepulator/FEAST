@@ -76,6 +76,8 @@ struct RootView: View {
     private func refresh() async {
         store.syncFamily()
         store.addWeighIns(await health.bodyWeights())
+        if store.profile?.sex == .female { store.cycleStarts = await health.cycleStarts() }
+        store.publishWidget()
     }
 }
 

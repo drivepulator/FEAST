@@ -9,6 +9,8 @@ struct LogSheet: View {
         case food(Food)
         case label(barcode: String?)
         case quickAdd
+        case photo
+        case describe
     }
 
     @EnvironmentObject private var store: Store
@@ -17,12 +19,18 @@ struct LogSheet: View {
     @State private var query = ""
     @State private var online: [Food] = []
     @State private var searching = false
+    /// Foods added with one tap while the sheet stays open.
+    @State private var added: [UUID: Int] = [:]
+    @State private var naming: [Entry]?
+    @State private var mealName = ""
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     startSection
+                    goToSection
+                    mealsSection
                     recentSection
                 } else {
                     resultsSections
@@ -35,7 +43,24 @@ struct LogSheet: View {
             .task(id: query) { await searchOnline() }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                if addedCount > 0 {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done · \(addedCount)") { dismiss() }.fontWeight(.bold)
+                    }
+                }
+            }
+            .alert("Save this meal", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+                TextField("Name, like \"Meal-prep box\"", text: $mealName)
+                Button("Save") {
+                    if let items = naming { store.saveMeal(name: mealName, items: items); Feedback.play(.saved) }
+                    naming = nil; mealName = ""
+                }
+                Button("Cancel", role: .cancel) { naming = nil; mealName = "" }
+            } message: {
+                Text("It shows up here to log in one tap.")
+            }
             .navigationDestination(for: Route.self) { r in
                 switch r {
                 case .scan:
@@ -51,6 +76,10 @@ struct LogSheet: View {
                     LabelEntryView(barcode: code) { f in path = [.food(f)] }
                 case .quickAdd:
                     QuickAddView(at: at) { dismiss() }
+                case .photo:
+                    FoodPhotoView { f in path.append(.food(f)) }
+                case .describe:
+                    DescribeView(at: at) { dismiss() }
                 }
             }
         }
@@ -63,26 +92,101 @@ struct LogSheet: View {
 
     // MARK: Start
 
+    private var addedCount: Int { added.values.reduce(0, +) }
+
     private var startSection: some View {
         Section {
             NavigationLink(value: Route.scan) {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Scan a barcode").font(.headline)
-                        Text("Any packaged food").font(.caption).foregroundStyle(.secondary)
+                        Text("Any packaged food. No barcode? Photograph the label").font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {
                     Image(systemName: "barcode.viewfinder").font(.title2).foregroundStyle(Theme.accent)
                 }
                 .padding(.vertical, 6)
             }
-            NavigationLink(value: Route.label(barcode: nil)) {
-                Label("Photo of the nutrition label", systemImage: "camera.viewfinder")
+            NavigationLink(value: Route.photo) {
+                Label("Photo of your food", systemImage: "camera.fill")
+            }
+            NavigationLink(value: Route.describe) {
+                Label("Type what you ate", systemImage: "text.bubble.fill")
             }
             NavigationLink(value: Route.quickAdd) {
                 Label("Quick add calories", systemImage: "bolt.fill")
             }
         }
+    }
+
+    /// What you usually have around this time.
+    @ViewBuilder
+    private var goToSection: some View {
+        let items = FoodLog.goTos(store.entries, around: at).compactMap { g in store.food(g.foodID).map { ($0, g.grams) } }
+        if !items.isEmpty {
+            Section("Usually around \(at.clock)") {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in foodRow(item.0, oneTapGrams: item.1) }
+            }
+        }
+    }
+
+    /// Saved meals, then meals from yesterday and the same day last week, each in one tap.
+    @ViewBuilder
+    private var mealsSection: some View {
+        let copies = FoodLog.copyable(store.entries, now: at)
+        if !store.savedMeals.isEmpty || !copies.isEmpty {
+            Section {
+                ForEach(store.savedMeals) { m in
+                    mealRow(title: m.name, subtitle: m.items.map(\.name).joined(separator: ", "), totals: m.totals, key: m.id) {
+                        store.log(m.entries(at: at))
+                    }
+                    .swipeActions { Button("Delete", role: .destructive) { store.deleteMeal(m) } }
+                }
+                ForEach(Array(copies.prefix(6).enumerated()), id: \.offset) { _, c in
+                    let first = c.meal.first?.date ?? at
+                    mealRow(title: "\(c.label) \(first.clock)", subtitle: c.meal.map(\.name).joined(separator: ", "),
+                            totals: FoodLog.totals(c.meal), key: c.meal.first?.id ?? UUID()) {
+                        store.log(FoodLog.copy(c.meal, to: at))
+                    }
+                    .contextMenu {
+                        Button { naming = c.meal } label: { Label("Save as a meal", systemImage: "star") }
+                    }
+                }
+            } header: {
+                Text("Meals")
+            } footer: {
+                Text("+ logs the whole meal again. Hold one from yesterday to save it.")
+            }
+        }
+    }
+
+    private func mealRow(title: String, subtitle: String, totals: Nutrients, key: UUID, log: @escaping () -> Void) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text("\(Int(totals.kcal.rounded())) kcal").font(.caption.weight(.semibold).monospacedDigit())
+                    MacroLine(n: totals)
+                }
+            }
+            Spacer()
+            addButton(key: key, label: "Log \(title) again", action: log)
+        }
+    }
+
+    private func addButton(key: UUID, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            added[key, default: 0] += 1
+            Feedback.play(.added)
+        } label: {
+            Image(systemName: added[key] != nil ? "checkmark.circle.fill" : "plus.circle.fill")
+                .font(.title2).foregroundStyle(Theme.accent)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private var recentSection: some View {
@@ -100,7 +204,7 @@ struct LogSheet: View {
                 } header: {
                     Text("Recent")
                 } footer: {
-                    Text("Tap + to have the same again. Tap the name to change the amount.")
+                    Text("Tap + to add the same amount again; add as many as you like, then Done. Tap a name to change the amount.")
                 }
             }
         }
@@ -157,15 +261,9 @@ struct LogSheet: View {
                 }
             }
             if let g = oneTapGrams {
-                Button {
+                addButton(key: f.id, label: "Have \(f.name) again, \(Int(g)) \(f.unit)") {
                     store.log(Entry(date: at, food: f, grams: g))
-                    Feedback.play(.added)
-                    dismiss()
-                } label: {
-                    Image(systemName: "plus.circle.fill").font(.title2).foregroundStyle(Theme.accent)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Have \(f.name) again, \(Int(g)) \(f.unit)")
             }
         }
     }

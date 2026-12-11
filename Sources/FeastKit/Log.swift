@@ -57,4 +57,60 @@ enum FoodLog {
             return (d, totals(day(entries, d, calendar: calendar)))
         }
     }
+
+    // MARK: Shortcuts
+
+    /// Foods you usually have around this time of day: logged on at least two earlier days within
+    /// 90 minutes of `time`, over the last six weeks. Most days first, with your last amount.
+    static func goTos(_ entries: [Entry], around time: Date, now: Date = Date(), limit: Int = 5,
+                      calendar: Calendar = .current) -> [(foodID: UUID, grams: Double)] {
+        let today = calendar.startOfDay(for: now)
+        let minute = { (d: Date) -> Int in calendar.component(.hour, from: d) * 60 + calendar.component(.minute, from: d) }
+        let target = minute(time)
+        var days: [UUID: Set<Date>] = [:]
+        var last: [UUID: (Date, Double)] = [:]
+        for e in entries where e.date < today && e.date > today.addingTimeInterval(-42 * 86_400) {
+            guard let id = e.foodID, abs(minute(e.date) - target) <= 90 else { continue }
+            days[id, default: []].insert(calendar.startOfDay(for: e.date))
+            if (last[id]?.0 ?? .distantPast) < e.date { last[id] = (e.date, e.grams) }
+        }
+        return days.filter { $0.value.count >= 2 }
+            .sorted { a, b in a.value.count != b.value.count ? a.value.count > b.value.count : (last[a.key]?.0 ?? .distantPast) > (last[b.key]?.0 ?? .distantPast) }
+            .prefix(limit)
+            .compactMap { id, _ in last[id].map { (id, $0.1) } }
+    }
+
+    /// A day's entries grouped into meals: anything logged within 45 minutes of the one before.
+    static func meals(_ entries: [Entry]) -> [[Entry]] {
+        var out: [[Entry]] = []
+        for e in entries.sorted(by: { $0.date < $1.date }) {
+            if let last = out.last?.last, e.date.timeIntervalSince(last.date) <= 45 * 60 {
+                out[out.count - 1].append(e)
+            } else {
+                out.append([e])
+            }
+        }
+        return out
+    }
+
+    /// Fresh copies of `items` starting at `date`, keeping the gaps between them.
+    static func copy(_ items: [Entry], to date: Date) -> [Entry] {
+        guard let first = items.map(\.date).min() else { return [] }
+        return items.map { e in
+            var c = e
+            c.id = UUID()
+            c.date = date.addingTimeInterval(e.date.timeIntervalSince(first))
+            return c
+        }
+    }
+
+    /// Meals worth copying: yesterday's and the same weekday last week's (training weeks repeat).
+    static func copyable(_ entries: [Entry], now: Date = Date(), calendar: Calendar = .current) -> [(label: String, meal: [Entry])] {
+        var out: [(String, [Entry])] = []
+        for (back, label) in [(1, "Yesterday"), (7, "Last \(now.formatted(.dateTime.weekday(.wide)))")] {
+            guard let d = calendar.date(byAdding: .day, value: -back, to: now) else { continue }
+            for m in meals(day(entries, d, calendar: calendar)) { out.append((label, m)) }
+        }
+        return out
+    }
 }

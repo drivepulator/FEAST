@@ -114,8 +114,11 @@ enum Energy {
         bodyFat(p).measured ? cunningham(fatFreeMass: fatFreeMass(p)) : mifflin(p)
     }
 
-    /// Daily burn without training: resting × your lifestyle's activity level.
-    static func baseline(_ p: Profile) -> Double { resting(p) * p.lifestyle.pal }
+    /// Daily burn without training from the formula: resting × your lifestyle's activity level.
+    static func formulaBaseline(_ p: Profile) -> Double { resting(p) * p.lifestyle.pal }
+
+    /// Daily burn without training: what your check-ins learned, else the formula.
+    static func baseline(_ p: Profile) -> Double { p.learnedBaseline ?? formulaBaseline(p) }
 
     static func training(_ sessions: [TrainingSession], bodyWeight: Double) -> Double {
         sessions.map { $0.netKcal(bodyWeight: bodyWeight) }.reduce(0, +)

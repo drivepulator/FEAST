@@ -51,10 +51,12 @@ jobs:
         run: |
           set -e
           APP=build/Build/Products/Release-iphoneos/FEAST.app
+          WIDGET="$APP/PlugIns/FEASTWidget.appex"
           plutil -extract NSCameraUsageDescription raw "$APP/Info.plist"
           plutil -extract NSPhotoLibraryUsageDescription raw "$APP/Info.plist"
           plutil -extract NSHealthUpdateUsageDescription raw "$APP/Info.plist"
           plutil -extract NSHealthShareUsageDescription raw "$APP/Info.plist"
+          plutil -extract NSExtension.NSExtensionPointIdentifier raw "$WIDGET/Info.plist" | grep -q com.apple.widgetkit-extension
           echo "All required Info.plist keys present."
 
       # Ad-hoc signature that carries the HealthKit and App Group entitlements; Sideloadly
@@ -65,6 +67,8 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/FEAST.app Payload/
           APP=Payload/FEAST.app
+          codesign --force --sign - --timestamp=none --entitlements Config/FEASTWidget.entitlements "$APP/PlugIns/FEASTWidget.appex"
+          codesign -d --entitlements - "$APP/PlugIns/FEASTWidget.appex" 2>/dev/null | grep -q group.com.shon.family
           codesign --force --sign - --timestamp=none --entitlements Config/FEAST.entitlements "$APP"
           codesign -d --entitlements - "$APP" 2>/dev/null | grep -q com.apple.developer.healthkit
           codesign -d --entitlements - "$APP" 2>/dev/null | grep -q group.com.shon.family

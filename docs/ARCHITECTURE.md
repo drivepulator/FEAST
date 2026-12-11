@@ -13,17 +13,19 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | `Sources/FeastKit/` | Pure logic with no UI: maths, rules, parsers. Compiled into both the app and the test target. |
 | `Sources/App/` | SwiftUI screens, `Store`, HealthKit, the barcode scanner, label OCR, sounds. |
 | `Sources/App/Family/` | `FamilyUI.swift`, `HoldCountdown.swift`. **Copies of LIFT's originals** (`scripts/sync-family-ui.sh ../feast` in LIFT). Never edit them here. |
-| `Config/FEAST.entitlements` | HealthKit and the App Group `group.com.shon.family`. |
-| `Tests/FEASTTests/` | XCTest: `FoodDataTests` (barcodes, Open Food Facts, label parser, search, nutrients), `ScienceTests` (energy, targets), `MealPlanTests` (training week, meal plan), `LogAndFamilyTests` (family file, food log, body weight). |
+| `Sources/Shared/` | `MealsSnapshot.swift`: today's planned meals for the widget, written by the app to `feast-today.json` in the App Group. Compiled into the app and the widget. |
+| `Sources/Widget/` | `FeastWidget.swift`: the **Next meal** widget (small, medium, lock-screen rectangular and inline). Timeline entries now, as each meal's window closes (time + 45 min) and at midnight. |
+| `Config/FEAST.entitlements`, `Config/FEASTWidget.entitlements` | HealthKit and the App Group `group.com.shon.family` for the app; the App Group only for the widget. |
+| `Tests/FEASTTests/` | XCTest: `FoodDataTests` (barcodes, Open Food Facts, label parser, search, nutrients), `ScienceTests` (energy, targets), `MealPlanTests` (training week, meal plan), `LogAndFamilyTests` (family file, food log, body weight), `LearnAndLogTests` (weight trend, check-in, shortcuts, typed descriptions, photo labels, water and fibre). |
 | `project.yml` | XcodeGen. The `.xcodeproj` isn't committed. |
-| `.github/workflows/build.yml` | macOS CI on every push: tests on a simulator, an unsigned Release build, Info.plist key checks, ad-hoc codesign with entitlements, and a `FEAST-IPA` artifact. |
+| `.github/workflows/build.yml` | macOS CI on every push: tests on a simulator, an unsigned Release build, Info.plist key checks (including the widget's extension point), ad-hoc codesign of the widget and then the app with their entitlements, and a `FEAST-IPA` artifact. |
 
 ## FeastKit, file by file
 
 | File | Key types | Rules worth knowing |
 |---|---|---|
 | `Nutrients.swift` | `Nutrients`, `Double.macro`, `.plain` | Per 100 g on a food, totals on an entry. Sodium in mg. `isConsistent`: stated kcal within 20 % (or 15 kcal) of 4/4/9 Atwater energy; used to flag label and database typos. |
-| `Models.swift` | `Food`, `Serving`, `Entry`, `WaterEntry`, `Profile` (with `schedule`, `wakeHour`, `bedHour`, all optional so older profiles load), `Lifestyle`, `Goal`, `WeighIn`, `BodyWeight` | An `Entry` stores its own nutrients, so editing a food never changes past days. Drinks are per 100 ml and treated as grams. `BodyWeight.latestOwn` is the only reading FEAST shares (typed into FEAST), so nothing echoes between apps. |
+| `Models.swift` | `Food`, `Serving`, `Entry`, `WaterEntry`, `Profile` (with `schedule`, `wakeHour`, `bedHour`, all optional so older profiles load), `Lifestyle`, `Goal`, `WeighIn` (optional `skip`), `BodyWeight`, `SavedMeal` | `Profile.learnedBaseline` and `lastCheckIn` hold the check-in result. A `SavedMeal` stores entries; logging it copies them with new ids and the same gaps. An `Entry` stores its own nutrients, so editing a food never changes past days. Drinks are per 100 ml and treated as grams. `BodyWeight.latestOwn` is the only reading FEAST shares (typed into FEAST), so nothing echoes between apps. |
 | `Barcode.swift` | `Barcode.normalized`, `isValid`, `lookupKeys`, `isIsraeli` | GS1 check digit. UPC-A becomes EAN-13 with a leading 0. Israeli codes start 729. |
 | `OpenFoodFacts.swift` | `OpenFoodFacts.productURL`, `searchURL`, `food(fromProductJSON:)`, `foods(fromSearchJSON:)`, `packageGrams` | Read-only API v2 by barcode, `cgi/search.pl` for text. User-Agent `FEAST-iOS/1.0`, no personal data. kJ → kcal ÷ 4.184; salt → sodium ÷ 2.5. No calories → not usable (nil). |
 | `LabelParser.swift` | `LabelParser.parse(lines:)` | Rows found by Hebrew or English name; saturated, trans, cholesterol and polyol rows are skipped. kJ/kcal pairs pick kcal by the 4.184 ratio. When no names are read, the Israeli row order (energy, protein, carbs, sugars, fat) is used and `byOrder` is set. The user always confirms the values. |
@@ -33,7 +35,9 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | `Targets.swift` | `DayTargets`, `TrainingLoad`, `Targets.day` | See "The science" below. `reasons` and `warnings` are shown on the Why screen. |
 | `Schedule.swift` | `WeeklySession`, `Schedule.sessions/merged/week(fromUpcoming:)/summary` | Your training week, weekday 1 = Monday (same as LIFT). `merged`: a FIGHT or LIFT session (logged or planned) replaces one of yours of the same kind group within 3 h. `week(fromUpcoming:)` starts your week from LIFT's shared plan. |
 | `MealPlan.swift` | `PlannedMeal`, `MealPlan.slots/fill/day/next` | The day's meals: when (`slots`), how much (`fill`), and as the day goes (`day`: meals with an entry within 45 min are done; the meals ahead share what's left). See "The science". |
-| `Log.swift` | `FoodLog` | Day filter, totals, hour buckets, the timeline's hours (6–23, widened by entries), recent foods, usual amounts, daily totals for Progress. |
+| `Log.swift` | `FoodLog` | Day filter, totals, hour buckets, the timeline's hours (6–23, widened by entries), recent foods, usual amounts, daily totals for Progress. `goTos`: a food logged on 2+ earlier days within 90 min of this time, over 6 weeks. `meals`: entries within 45 min of each other. `copyable`: yesterday's meals and the same weekday last week. |
+| `Adaptive.swift` | `WeightTrend`, `CheckIn`, `Adaptive` | See "Learning your burn" below. |
+| `Describe.swift` | `Describe`, `PhotoLabels` | Typed logging with no model: splits on `, ; + and with עם` and new lines (decimal commas kept), reads grams, kg, ml, litres, counts, number words and `2x` in English and Hebrew, then matches each line with `FoodSearch` (English plurals made singular). Amount: grams if given, else count × the first serving (100 g without one), else the usual amount. `PhotoLabels.queries` turns Vision classifier labels into searches: confidence ≥ 0.1, generic labels (food, dish, plate…) dropped, at most 5. |
 | `FamilyLink.swift` | `FamilyFile`, `FamilyEntry`, `FamilySession`, `FamilyPlannedSession`, `FamilyLink` | The family contract. See below. |
 
 ## The App folder
@@ -41,16 +45,17 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | File | What it does |
 |---|---|
 | `FeastApp.swift` | `@main`, `AppNav` (tab, You sheet, log sheet with an optional time), `RootView`, `FeastTabBar` (the family tab bar with a centre **+**), avatar toolbar. On launch and on return to foreground it reads the family file and Health weights. |
-| `Store.swift` | `@MainActor` store. JSON in Application Support/FEAST: `profile`, `foods`, `entries`, `water`, `weighins`. A damaged file is copied aside and not overwritten. `training(on:)` = your week merged with the family file; `targets(on:)` = `Targets.day` on it; `mealPlan(on:)` = `MealPlan.day`. |
-| `TodayView.swift` | The one main screen: kcal left and macro bars (tap → `WhyView`), warnings, training today, the coach card (the next planned meal), the hourly timeline with planned meals as dashed rows (tap to log), water, the morning weigh-in. |
+| `Store.swift` | `@MainActor` store. JSON in Application Support/FEAST: `profile`, `foods`, `entries`, `water`, `weighins`, `meals` (saved meals), `checkins`, `days` (days marked as not fully logged). `estimate`, `dueCheckIn`, `answerCheckIn`, `resetLearnedBurn`; `weightTrend` over the counted readings, which also sets the profile weight; `publishWidget` rewrites the snapshot and reloads widgets only when it changed. A damaged file is copied aside and not overwritten. `training(on:)` = your week merged with the family file; `targets(on:)` = `Targets.day` on it; `mealPlan(on:)` = `MealPlan.day`. |
+| `TodayView.swift` | The one main screen: kcal left and macro bars (tap → `WhyView`), the weekly check-in card when one is due, warnings, training today, the coach card (the next planned meal), the hourly timeline with planned meals as dashed rows (tap to log), water against the day's target, the morning weigh-in, and "Not everything logged today" at the end of the timeline. Long-press an entry to have it again or save its meal. |
 | `TrainingWeekView.swift` | `TrainingWeekEditor` (a row per weekday, + to add; a new session can go on several days at once; wake and bed time; "Copy my week from LIFT"), used in onboarding and as `TrainingWeekScreen` from You. |
-| `LogSheet.swift` | Search (local + Open Food Facts after 450 ms), scan, label photo, quick add, recent. |
+| `LogSheet.swift` | Search (local + Open Food Facts after 450 ms); scan (barcode, then label photo); photo of your food; type what you ate; quick add; "usually around this time"; saved meals and yesterday's or last week's meals; recent. Adding keeps the sheet open (a tick on the row, **Done · N** to close), so several foods go in at once. |
+| `QuickLogViews.swift` | `FoodClassifier` (Vision `VNClassifyImageRequest`, on the phone, no network), `FoodPhotoView` ("Looks like" chips, then local and Open Food Facts matches; you set the amount), `DescribeView` (lines matched as you type, each with a grams stepper and a tap to change the food), `FoodPickerSheet`. |
 | `FoodViews.swift` | `FoodAmountView` (serving chips, grams, time, **Add**), `LabelEntryView`, `QuickAddView`, `EntryEditView`. |
 | `Scanner.swift` | VisionKit `DataScannerViewController` (EAN-13/8, UPC-E, Code 128), photo picker, Vision OCR grouped into rows (right-to-left when Hebrew). |
 | `FoodLookup.swift` | Barcode: your saved foods first, then Open Food Facts. `found` / `notFound` / `offline`; anything but `found` goes to the label photo. |
-| `Health.swift` | Writes energy, protein, carbs, fat, water and body mass (sync id per entry so edits and deletes follow); reads body mass from other sources. |
-| `ProgressTab.swift` | Weight trend, 14-day calories against target, protein days hit. |
-| `YouView.swift`, `OnboardingView.swift` | Profile, goal and rate, fight date, sounds, Health, family status, reset. Onboarding is six short steps (welcome, body, outside training, training week, goal, targets) and pre-fills weight and the week from the family file. |
+| `Health.swift` | Writes energy, protein, carbs, fat, water and body mass (sync id per entry and a timestamp version, so an edit replaces the old sample and deletes follow); reads body mass from other sources and, for women, menstrual-cycle starts. |
+| `ProgressTab.swift` | On top: weight (trend line over the scale's dots), your burn (learned or formula, or how far learning has got), 14-day calories, protein days hit. Under **More charts**: weight 90 days, check-in history, calories, macros, protein, training hours by kind, fibre, sodium, water. Under **Weigh-ins**: every reading with a switch to leave it out of the trend. |
+| `YouView.swift`, `OnboardingView.swift` | Profile, goal and rate, your burn (learned or formula, "Use the formula again"), fight date, sounds, Health, family status, reset. Onboarding is six short steps (welcome, body, outside training, training week, goal, targets) and pre-fills weight and the week from the family file. |
 | `Theme.swift`, `Components.swift`, `Feedback.swift` | Green accent and macro colours; `MacroBar`, `ValueStepper`, `NumberField`; the family's sound and haptic set. |
 
 ## The science
@@ -88,6 +93,21 @@ When (`slots`), from your wake and bed time (default 07:00 and 23:00) and the da
 5. Gaps over 5 h with no session in them get ordinary meals, evenly spaced, so protein comes every 3–5 h (Areta 2013; Schoenfeld and Aragon 2018).
 
 How much (`fill`): training carbs first (scaled down to 80 % of the day's carbs if they'd take more, so ordinary meals keep some), the rest to ordinary meals (bed 0.3 share; on a day with no ordinary meal, to the post-meals). Protein by weight: meals, breakfast, post and bed 1, pre 0.75, snack and during 0. Fat: meals 1, bed 0.8, post 0.5 (0.2 when refuelling), pre 0.2. Each macro adds up exactly to the day's target.
+
+**Learning your burn (`Adaptive`)**
+
+The formula is a starting point. Once a week (first after two weeks) Today shows a check-in:
+
+- Weight: the trend is an exponentially weighted average, 10 % per day (Walker, The Hacker's Diet 2005), with missing days filled by a straight line. Readings you switched off and fight week (7 days before to 2 days after) don't count.
+- Window: the last 21 days up to yesterday; for women with cycle starts in Health, one whole cycle (21–40 days, the last start within 14 days), so cycle water is the same at both ends.
+- Needs 14 fully logged days (two thirds of a cycle window), 4 counted weigh-ins and a 13-day span. Days marked "not everything logged" are left out.
+- Burn = mean intake on logged days − least-squares weight slope × energy per kg (Forbes/Hall, above). The fitted slope is used, not the trend, because the trend lags. The mean training energy is taken off, so what's learned is the burn outside training; each day's sessions are still added on top.
+- Proposal: halfway from the current number to the observed one, with the observed held within 75–135 % of the formula. You accept or skip; either way the check-in is saved and the next is a week later.
+
+**Also each day**
+
+- Water from drinks: EFSA (2010) adequate intake 2.5 L (men) or 2.0 L (women) × 0.8 (the share from drinks), plus 0.5 L per hour of training (ACSM 2007).
+- Fibre: 14 g per 1,000 kcal (IOM 2005). Sodium is shown, not capped.
 
 Not in v1, on purpose: fight-week water and sodium manipulation. It only appears later, and only with a coach or dietitian involved.
 

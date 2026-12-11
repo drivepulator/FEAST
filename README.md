@@ -21,15 +21,19 @@ No account. No subscription. No server.
 | What do I eat now? | The coach card shows the next planned meal. As you log, the meals ahead adjust to what's left |
 | How do I log a snack only sold in Israel? | Scan the barcode. Open Food Facts has most Israeli products; if it doesn't, take a photo of the nutrition label and FEAST reads it (Hebrew or English). Next time the barcode is instant |
 | Can I search in Hebrew? | Yes. "קוטג" finds cottage cheese, with or without niqqud and final letters |
-| Am I on track? | Weight trend from a 7-day average and a 3-week fit, calories per day against target, protein days hit |
+| Am I on track? | A smoothed weight trend, calories against target and protein days hit. Big charts (90-day weight, macros, training hours, fibre, sodium, water) are under **More charts** on Progress |
+| Is the formula right for me? | After two weeks of logging, FEAST checks in once a week: from what you ate and how your weight moved it learns what you really burn outside training, and offers to update your targets. Weigh-ins during a water cut and fight week are left out; for women it can use a whole cycle |
+| What's next, without opening the app? | The **Next meal** widget on the home and lock screen |
 
 ## Logging
 
 1. Tap **+**.
-2. Pick something you had recently (one tap), search, scan a barcode, photograph a label, or quick-add calories.
-3. The amount is pre-filled with what you usually have. Tap **Add**.
+2. Pick what you usually have at this time, a saved meal, yesterday's meal, or something recent (one tap). Or search, scan a barcode (or the label), take a photo of your food, type what you ate ("200 g rice, 2 eggs"), or quick-add calories.
+3. The amount is pre-filled with what you usually have. Tap **Add**; the sheet stays open for the next food.
 
-Tap an empty hour on the timeline to log at that time. Long-press an entry to have it again now.
+The food photo is recognised on the phone by Apple's built-in image classifier: nothing is uploaded, and you always set the amount. Typed descriptions work offline in English and Hebrew.
+
+Tap an empty hour on the timeline to log at that time. Long-press an entry to have it again now or save its meal.
 
 ## The family
 

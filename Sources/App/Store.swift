@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import WidgetKit
 
 /// All of the user's data, saved as JSON in Application Support. No account, no server.
 @MainActor
@@ -10,6 +11,13 @@ final class Store: ObservableObject {
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var water: [WaterEntry] = []
     @Published private(set) var weighIns: [WeighIn] = []
+    @Published private(set) var savedMeals: [SavedMeal] = []
+    /// Weekly check-ins, oldest first.
+    @Published private(set) var checkIns: [CheckIn] = []
+    /// Days you said weren't fully logged (start of day): left out when FEAST learns your burn.
+    @Published private(set) var incompleteDays: Set<Date> = []
+    /// Menstrual cycle start dates from Apple Health, for female users who track them.
+    @Published var cycleStarts: [Date] = []
     /// The shared family file (FIGHT's and LIFT's entries), nil without the App Group.
     @Published private(set) var family: FamilyFile?
 
@@ -24,6 +32,9 @@ final class Store: ObservableObject {
         entries = read("entries.json") ?? []
         water = read("water.json") ?? []
         weighIns = read("weighins.json") ?? []
+        savedMeals = read("meals.json") ?? []
+        checkIns = read("checkins.json") ?? []
+        incompleteDays = Set((read("days.json") as [Date]?) ?? [])
     }
 
     var isSetUp: Bool { profile != nil }
@@ -34,6 +45,7 @@ final class Store: ObservableObject {
         profile = p
         write(p, "profile.json")
         publishFamily()
+        publishWidget()
     }
 
     // MARK: Foods
@@ -81,18 +93,95 @@ final class Store: ObservableObject {
         entries.sort { $0.date < $1.date }
         write(entries, "entries.json")
         Health.shared.save(e)
+        publishWidget()
+    }
+
+    /// Several at once (a saved or copied meal).
+    func log(_ list: [Entry]) {
+        guard !list.isEmpty else { return }
+        entries.append(contentsOf: list)
+        entries.sort { $0.date < $1.date }
+        write(entries, "entries.json")
+        list.forEach { Health.shared.save($0) }
+        publishWidget()
     }
 
     func update(_ e: Entry) {
         guard let i = entries.firstIndex(where: { $0.id == e.id }) else { return }
         entries[i] = e
         write(entries, "entries.json")
+        Health.shared.save(e)
+        publishWidget()
     }
 
     func delete(_ e: Entry) {
         entries.removeAll { $0.id == e.id }
         write(entries, "entries.json")
         Health.shared.delete(e)
+        publishWidget()
+    }
+
+    // MARK: Saved meals
+
+    func saveMeal(name: String, items: [Entry]) {
+        guard !items.isEmpty else { return }
+        savedMeals.append(SavedMeal(name: name.isEmpty ? items.map(\.name).joined(separator: ", ") : name, items: items))
+        write(savedMeals, "meals.json")
+    }
+
+    func deleteMeal(_ m: SavedMeal) {
+        savedMeals.removeAll { $0.id == m.id }
+        write(savedMeals, "meals.json")
+    }
+
+    // MARK: Learning your burn
+
+    func isIncomplete(_ day: Date) -> Bool { incompleteDays.contains(Calendar.current.startOfDay(for: day)) }
+
+    func setIncomplete(_ day: Date, _ on: Bool) {
+        let d = Calendar.current.startOfDay(for: day)
+        if on { incompleteDays.insert(d) } else { incompleteDays.remove(d) }
+        write(Array(incompleteDays).sorted(), "days.json")
+    }
+
+    /// Readings that count toward the trend (no water cuts, no fight week).
+    var countedWeighIns: [WeighIn] { WeightTrend.counted(weighIns, fightDate: profile?.fightDate) }
+
+    var weightTrend: [WeightTrend.Point] { WeightTrend.daily(countedWeighIns) }
+
+    /// What the last weeks say you burn, when there's enough logged.
+    func estimate(now: Date = Date()) -> Adaptive.Estimate? {
+        guard let p = profile else { return nil }
+        return Adaptive.estimate(profile: p, entries: entries, weighIns: weighIns, incompleteDays: incompleteDays,
+                                 trainingKcal: { day in Energy.training(self.training(on: day), bodyWeight: p.bodyWeight) },
+                                 cycleStarts: p.sex == .female ? cycleStarts : [], now: now)
+    }
+
+    /// The check-in to show on Today, if one is due and there's enough data.
+    func dueCheckIn(now: Date = Date()) -> (estimate: Adaptive.Estimate, proposal: Double, current: Double)? {
+        guard let p = profile, Adaptive.isDue(lastCheckIn: p.lastCheckIn, startedAt: p.createdAt, now: now),
+              let e = estimate(now: now) else { return nil }
+        let current = Energy.baseline(p)
+        return (e, Adaptive.proposal(current: current, observed: e.observedBaseline, formula: Energy.formulaBaseline(p)), current)
+    }
+
+    func answerCheckIn(accept: Bool, now: Date = Date()) {
+        guard var p = profile, let due = dueCheckIn(now: now) else { return }
+        let after = accept ? due.proposal : due.current
+        checkIns.append(CheckIn(date: now, observed: due.estimate.observedBaseline, before: due.current, after: after,
+                                accepted: accept, loggedDays: due.estimate.loggedDays, windowDays: due.estimate.windowDays,
+                                weeklyChange: due.estimate.weeklyChange))
+        write(checkIns, "checkins.json")
+        if accept { p.learnedBaseline = after }
+        p.lastCheckIn = now
+        saveProfile(p)
+    }
+
+    /// Back to the formula (keeps the check-in history).
+    func resetLearnedBurn() {
+        guard var p = profile else { return }
+        p.learnedBaseline = nil
+        saveProfile(p)
     }
 
     func addWater(_ ml: Double, at date: Date = Date()) {
@@ -120,10 +209,17 @@ final class Store: ObservableObject {
         guard merged != weighIns else { return }
         weighIns = merged
         write(weighIns, "weighins.json")
-        if var p = profile, let now = BodyWeight.current(weighIns) {
+        if var p = profile, let now = WeightTrend.current(countedWeighIns) ?? BodyWeight.current(weighIns) {
             let rounded = (now * 10).rounded() / 10
             if abs(rounded - p.bodyWeight) >= 0.1 { p.bodyWeight = rounded; saveProfile(p) }
         }
+    }
+
+    /// Marks a reading as a water cut (or not), so it's left out of the trend.
+    func setSkip(_ w: WeighIn, _ skip: Bool) {
+        guard let i = weighIns.firstIndex(where: { $0.id == w.id }) else { return }
+        weighIns[i].skip = skip ? true : nil
+        write(weighIns, "weighins.json")
     }
 
     func logWeight(_ kg: Double) {
@@ -143,6 +239,12 @@ final class Store: ObservableObject {
     func targets(on day: Date) -> DayTargets? {
         guard let p = profile else { return nil }
         return Targets.day(p, sessions: training(on: day))
+    }
+
+    /// Drinks to aim for today (ml).
+    func waterTarget(on day: Date) -> Double? {
+        guard let p = profile else { return nil }
+        return Targets.water(p, sessions: training(on: day))
     }
 
     /// Today's meals, timed around training, re-shared as you eat.
@@ -169,6 +271,20 @@ final class Store: ObservableObject {
             saveProfile(p)
         }
         publishFamily()
+        publishWidget()
+    }
+
+    /// Today's meal plan for the widgets; reloads them only when something changed.
+    func publishWidget() {
+        guard let t = targets(on: Date()) else { return }
+        let meals = mealPlan(on: Date()).map {
+            MealsSnapshot.Meal(time: $0.time, title: $0.kind.name, symbol: $0.kind.symbol, protein: $0.protein.rounded(),
+                               carbs: $0.carbs.rounded(), fat: $0.fat.rounded(), lowFat: $0.lowFatFibre, done: $0.done)
+        }
+        let eaten = FoodLog.totals(FoodLog.day(entries, Date())).kcal
+        if MealsSnapshotIO.write(MealsSnapshot(made: Date(), meals: meals, kcalTarget: t.kcal, kcalEaten: eaten.rounded())) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     private func publishFamily() {
@@ -177,7 +293,7 @@ final class Store: ObservableObject {
     }
 
     func resetAll() {
-        for f in ["profile.json", "foods.json", "entries.json", "water.json", "weighins.json"] {
+        for f in ["profile.json", "foods.json", "entries.json", "water.json", "weighins.json", "meals.json", "checkins.json", "days.json"] {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
         }
         profile = nil
@@ -185,6 +301,9 @@ final class Store: ObservableObject {
         entries = []
         water = []
         weighIns = []
+        savedMeals = []
+        checkIns = []
+        incompleteDays = []
     }
 
     // MARK: Files
