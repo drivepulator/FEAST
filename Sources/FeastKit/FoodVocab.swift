@@ -4,8 +4,10 @@ import Foundation
 /// `ml/build.py` (see `ml/README.md`). On the phone a photo becomes an image embedding, and the closest
 /// names are the guesses. A new food only needs its name added to the list and the list rebuilt.
 ///
-/// Files (in the app bundle): `food-vocab.json` = `{"dim": 512, "scale": 100, "names": [{"en": …, "he": …}]}`,
-/// `food-vocab.bin` = the vectors, row after row, float16 little-endian, each of length 1.
+/// Files (in the app bundle): `food-vocab.json` = `{"dim": 512, "scale": 100, "bits": 8, "names": [{"en": …, "he": …}]}`,
+/// `food-vocab.bin` = the vectors, row after row. `bits` 16 (or missing): float16 little-endian, each row of
+/// length 1. `bits` 8: one signed byte per value (each row scaled to its largest value), then one float16
+/// scale per row; rows are made length 1 again on load.
 struct FoodVocab {
     struct Name: Codable, Equatable {
         var en: String
@@ -16,6 +18,8 @@ struct FoodVocab {
         var dim: Int
         /// The model's logit scale (CLIP's learned temperature), for turning similarities into chances.
         var scale: Float?
+        /// 16 (float16, the default) or 8 (int8 with a float16 scale per row).
+        var bits: Int?
         var names: [Name]
     }
 
@@ -34,13 +38,33 @@ struct FoodVocab {
     }
 
     static func load(json: Data, bin: Data) -> FoodVocab? {
-        guard let h = try? JSONDecoder().decode(Header.self, from: json), bin.count == h.names.count * h.dim * 2 else { return nil }
-        var out = [Float](repeating: 0, count: h.names.count * h.dim)
-        bin.withUnsafeBytes { raw in
-            for i in 0..<out.count {
-                let bits = UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8
-                out[i] = halfToFloat(bits)
+        guard let h = try? JSONDecoder().decode(Header.self, from: json) else { return nil }
+        let rows = h.names.count, count = rows * h.dim
+        var out = [Float](repeating: 0, count: count)
+        switch h.bits ?? 16 {
+        case 16:
+            guard bin.count == count * 2 else { return nil }
+            bin.withUnsafeBytes { raw in
+                for i in 0..<count { out[i] = halfToFloat(UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8) }
             }
+        case 8:
+            guard bin.count == count + rows * 2 else { return nil }
+            bin.withUnsafeBytes { raw in
+                for r in 0..<rows {
+                    let at = count + 2 * r
+                    let scale = halfToFloat(UInt16(raw[at]) | UInt16(raw[at + 1]) << 8)
+                    var sum: Float = 0
+                    for c in 0..<h.dim {
+                        let v = Float(Int8(bitPattern: raw[r * h.dim + c])) * scale
+                        out[r * h.dim + c] = v
+                        sum += v * v
+                    }
+                    let norm = sum.squareRoot()
+                    if norm > 0 { for c in 0..<h.dim { out[r * h.dim + c] /= norm } }
+                }
+            }
+        default:
+            return nil
         }
         return FoodVocab(names: h.names, dim: h.dim, scale: h.scale ?? 100, vectors: out)
     }

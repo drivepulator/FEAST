@@ -6,8 +6,8 @@ name is in a list, so the model covers far more than the foods it was trained on
 
 | Piece | What it is |
 |---|---|
-| Image encoder | Apple's MobileCLIP2-S2 (`open_clip`, `dfndr2b` weights), 36 M parameters, 256 × 256 input, converted to Core ML (float16, pixel scaling inside). About 70 MB. |
-| Names | `vocab/` lists, about 8,900 foods, 1,600 with Hebrew. Each name is turned into a vector with the text encoder, averaged over five sentence templates ("a photo of {}, a type of food." …), float16. About 9 MB. |
+| Image encoder | Apple's MobileCLIP2-S0 (`open_clip`, `dfndr2b` weights), 11 M parameters, 256 × 256 input, fine-tuned on Food-101, converted to Core ML with pixel scaling inside and compressed to mixed 4–16-bit lookup tables. 7.8 MB. |
+| Names | `vocab/` lists, about 8,900 foods, 1,600 with Hebrew. Each name is turned into a vector with the text encoder, averaged over five sentence templates ("a photo of {}, a type of food." …), 8 bits per value with a scale per row. 4.6 MB. |
 | Output | `Sources/App/FoodModel/FoodCLIP.mlpackage`, `food-vocab.json`, `food-vocab.bin`. The app finds them on its own (`FoodModel` in `Sources/App/QuickLogViews.swift`, `FoodVocab` in `Sources/FeastKit`). |
 
 ## Name lists (`vocab/`)
@@ -89,3 +89,40 @@ ml\.venv-build\Scripts\python ml\build.py --weights ml\out\feast-visual.pt
 ```
 
 Set `HF_HOME` to keep the datasets (about 5 GB) outside the repo. `ml/out/` and the environments are not committed.
+
+## Making it smaller (`compress.py`, GPU)
+
+The goal was the smallest app that keeps at least 90 % of the scores of the full model (MobileCLIP2-S2,
+fine-tuned, float16: 92.1 % on Food-101, 71.1 % on the 178 other foods), with half a point to spare for
+test-set noise: at least 83.4 % and 64.5 %.
+
+- **Lossless compression doesn't help**: float16 weights look random to a compressor (gzip −8 %, xz −10 %),
+  and the IPA is already a zip.
+- **Names**: 8 bits per value with a scale per row costs nothing measurable (4 bits costs 3–4 points).
+- **Image encoder**: Core ML palettization (lookup tables; iOS 17 allows one table per tensor). One table over
+  a whole tensor fails here (8 bits: 43 % on Food-101), because after MobileCLIP folds its branches some
+  channels are 100× bigger than others. `compress.py` scales each output channel to −1…1 first and applies
+  the scale with a multiply after the layer, which iOS 17 runs fine; `build.py` stops coremltools from folding
+  the multiply back into the weights.
+- **Bits per layer**: each layer is measured alone at 8, 6, 4 and 2 bits; a greedy path then repeatedly makes
+  the step that saves the most bytes per unit of harm, and the smallest point on the path that keeps enough is
+  found by binary search on the test sets.
+
+| Model | Image MB | Food-101 | Other foods |
+|---|---|---|---|
+| S2 fine-tuned, float16 (before) | 71.4 | 92.1 % | 71.1 % |
+| S2, 8 bits, one table per tensor | 35.8 | 43.0 % | 41.7 % |
+| S2, 8 bits, channel-scaled | 35.8 | 91.9 % | 71.3 % |
+| S2, 6 bits, channel-scaled | 26.9 | 90.2 % | 69.9 % |
+| S0 fine-tuned, float16 | 22.7 | 89.3 % | 65.8 % |
+| S0, 8 bits everywhere | 11.5 | 87.5 % | 64.2 % ✗ |
+| S0, 10 layers float16, 28 at 8, 38 at 6, 14 at 4 (**shipped**) | 7.8 | 87.9 % | 65.4 % |
+| S0, next point on the path | 7.0 | 86.6 % | 63.5 % ✗ |
+
+With 8-bit names (9.1 → 4.6 MB), the model files went from 80 MB to 12.6 MB.
+
+```powershell
+ml\.venv\Scripts\python ml\finetune.py --model MobileCLIP2-S0 --pretrained dfndr2b --out ml\out\feast-visual-s0.pt
+ml\.venv\Scripts\python ml\compress.py --model MobileCLIP2-S0 --pretrained dfndr2b --weights ml\out\feast-visual-s0.pt --reference 0.921,0.711 --plan ml\compress-plan.json
+ml\.venv-build\Scripts\python ml\build.py --weights ml\out\feast-visual-s0.pt --plan ml\compress-plan.json
+```

@@ -245,13 +245,13 @@ def all_names(refresh):
 # --------------------------------------------------------------------------------------------- model
 
 
-def load_model(weights=None):
+def load_model(weights=None, name=MODEL, pretrained=PRETRAINED):
     import open_clip
     import torch
     from timm.utils import reparameterize_model
 
-    model, _, preprocess = open_clip.create_model_and_transforms(MODEL, pretrained=PRETRAINED)
-    tokenizer = open_clip.get_tokenizer(MODEL)
+    model, _, preprocess = open_clip.create_model_and_transforms(name, pretrained=pretrained)
+    tokenizer = open_clip.get_tokenizer(name)
     if weights:
         state = torch.load(weights, map_location="cpu")
         model.visual.load_state_dict(state)
@@ -316,7 +316,7 @@ def check_image(size=256):
     return (img * 255).round().clip(0, 255).astype(np.uint8)
 
 
-def convert(model, mean, std, path):
+def convert(model, mean, std, path, compressed=False):
     import coreml_shim
     coreml_shim.install()
     import coremltools as ct
@@ -325,8 +325,10 @@ def convert(model, mean, std, path):
     wrapped = ImageEncoder.wrap(model, mean, std)
     example = torch.rand(1, 3, 256, 256)
     traced = torch.jit.trace(wrapped, example)
+    pipeline = keep_scales_pipeline() if compressed else ct.PassPipeline.DEFAULT
     mlmodel = ct.convert(
         traced,
+        pass_pipeline=pipeline,
         inputs=[ct.ImageType(name="image", shape=(1, 3, 256, 256), scale=1 / 255.0, bias=[0, 0, 0],
                              color_layout=ct.colorlayout.RGB)],
         outputs=[ct.TensorType(name="embedding")],
@@ -334,6 +336,8 @@ def convert(model, mean, std, path):
         compute_precision=ct.precision.FLOAT16,
         minimum_deployment_target=ct.target.iOS17,
     )
+    if compressed:
+        mlmodel = palettize_unique(mlmodel)
     mlmodel.short_description = "FEAST food photo encoder (MobileCLIP image tower). Unit-length embedding."
     mlmodel.author = "FEAST, from Apple MobileCLIP (open_clip)"
     if os.path.exists(path):
@@ -343,12 +347,71 @@ def convert(model, mean, std, path):
     return wrapped
 
 
+def keep_scales_pipeline():
+    """The default passes without the three that would fold a compressed layer's "× channel scale" multiply back
+    into its weights and undo the lookup tables."""
+    import coremltools as ct
+
+    pipeline = ct.PassPipeline.DEFAULT
+    pipeline.remove_passes(["common::fuse_conv_scale", "common::fuse_elementwise_to_batchnorm",
+                            "common::fuse_conv_batchnorm"])
+    return pipeline
+
+
+def palettize_unique(mlmodel):
+    """Stores every weight that compress.py turned into a table (256 or fewer distinct values) as a Core ML
+    lookup table. "unique" mode only repacks: the values stay exactly as they are. Same as
+    coremltools.optimize.coreml.palettize_weights, but converting back with keep_scales_pipeline()."""
+    from coremltools.converters.mil.converter import mil_convert
+    from coremltools.converters.mil.mil.passes.graph_pass import PassOption
+    from coremltools.converters.mil.mil.passes.pass_registry import PASS_REGISTRY
+    from coremltools.models import utils as model_utils
+    from coremltools.optimize.coreml import OpPalettizerConfig, OptimizationConfig
+
+    names = []
+    for fn in mlmodel._mil_program.functions.values():
+        for op in fn.operations:
+            if op.op_type == "const" and op.val.val is not None and np.size(op.val.val) >= 2048                     and len(np.unique(op.val.val)) <= 256:
+                names.append(op.name)
+    print(f"{len(names)} weights stored as tables")
+    config = OptimizationConfig(op_name_configs={n: OpPalettizerConfig(mode="unique", weight_threshold=2048) for n in names})
+    palettizer = PASS_REGISTRY["compression::palettize_weights"]
+    palettizer.set_options([PassOption("config", config), PassOption("joint_compression", False)])
+    spec = mlmodel.get_spec()
+    prog = model_utils._apply_graph_pass(mlmodel, palettizer, spec_version=spec.specificationVersion,
+                                         skip_model_load=True, return_pymil_prog=True)
+    return mil_convert(prog, convert_to="mlprogram", convert_from="milinternal",
+                       specification_version=spec.specificationVersion, compute_units=mlmodel.compute_unit,
+                       model_description=spec.description, skip_model_load=True, pass_pipeline=keep_scales_pipeline())
+
+
+def write_vocab(names, vecs, scale, model_id, bits):
+    """`food-vocab.bin`: float16 rows, or with bits 8 int8 rows (each scaled to its largest value) followed
+    by one float16 scale per row."""
+    header = {"model": model_id, "dim": int(vecs.shape[1]), "scale": round(scale, 3), "bits": bits,
+              "names": [{"en": n["en"], **({"he": n["he"]} if n["he"] else {})} for n in names]}
+    with open(os.path.join(OUT, "food-vocab.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(header, f, ensure_ascii=False, separators=(",", ":"))
+    path = os.path.join(OUT, "food-vocab.bin")
+    if bits == 8:
+        from compress import dequantize_rows, quantize_rows
+        q, s = quantize_rows(vecs, 8)
+        with open(path, "wb") as f:
+            f.write(q.tobytes())
+            f.write(s.astype("<f2").tobytes())
+        return dequantize_rows(q, s)
+    vecs.astype("<f2").tofile(path)
+    return vecs
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--refresh-lists", action="store_true", help="download Open Food Facts and Wikidata names again")
     ap.add_argument("--weights", help="image encoder state dict from ml/finetune.py")
     ap.add_argument("--names-only", action="store_true", help="just build and print the name list")
     ap.add_argument("--skip-coreml", action="store_true", help="only rebuild the name vectors")
+    ap.add_argument("--plan", help="compression plan from ml/compress.py (also picks the model)")
+    ap.add_argument("--vocab-bits", type=int, choices=(8, 16), default=8)
     args = ap.parse_args()
 
     names = all_names(args.refresh_lists)
@@ -358,21 +421,23 @@ def main():
 
     import torch
     torch.set_grad_enabled(False)
-    model, tokenizer, mean, std = load_model(args.weights)
+    plan = json.load(open(args.plan, encoding="utf-8")) if args.plan else None
+    name, pretrained = plan["model"].split() if plan else (MODEL, PRETRAINED)
+    model, tokenizer, mean, std = load_model(args.weights, name, pretrained)
     os.makedirs(OUT, exist_ok=True)
 
     vecs = text_vectors(model, tokenizer, [n["en"] for n in names])
     scale = float(model.logit_scale.exp())
-    header = {"model": f"{MODEL} {PRETRAINED}", "dim": int(vecs.shape[1]), "scale": round(scale, 3),
-              "names": [{"en": n["en"], **({"he": n["he"]} if n["he"] else {})} for n in names]}
-    with open(os.path.join(OUT, "food-vocab.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump(header, f, ensure_ascii=False, separators=(",", ":"))
-    vecs.astype("<f2").tofile(os.path.join(OUT, "food-vocab.bin"))
-    print(f"Wrote {len(names)} x {vecs.shape[1]} vectors (scale {scale:.1f})")
+    vecs = write_vocab(names, vecs, scale, f"{name} {pretrained}", args.vocab_bits)
+    print(f"Wrote {len(names)} x {vecs.shape[1]} vectors, {args.vocab_bits} bits (scale {scale:.1f})")
 
     if args.skip_coreml:
         return
-    wrapped = convert(model, mean, std, os.path.join(OUT, "FoodCLIP.mlpackage"))
+    if plan:
+        from compress import compress_
+        compress_(model.visual, plan["layers"], wrap=True)
+        print(f"Compressed per {args.plan}: {plan['label']}")
+    wrapped = convert(model, mean, std, os.path.join(OUT, "FoodCLIP.mlpackage"), compressed=bool(plan))
     print("Wrote FoodCLIP.mlpackage")
 
     # Reference for the tests: the drawn picture and its embedding from PyTorch.

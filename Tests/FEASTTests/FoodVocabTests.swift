@@ -31,6 +31,20 @@ final class FoodVocabTests: XCTestCase {
         XCTAssertEqual(v.vectors, [1, 0, -0.5, 0.5])
     }
 
+    func testLoadReadsEightBitRowsAndNormalises() throws {
+        let header = json(#"{"dim":2,"bits":8,"names":[{"en":"apple"},{"en":"bread"}]}"#)
+        // Row 1: (127, 0) × 0.5; row 2: (-3, 4) × 2 → (-6, 8), made length 1 → (-0.6, 0.8). Then scales 0.5 and 2.
+        var bin = Data([127, 0, UInt8(bitPattern: -3), 4])
+        bin.append(half([0x3800, 0x4000]))
+        let v = try XCTUnwrap(FoodVocab.load(json: header, bin: bin))
+        XCTAssertEqual(v.vectors[0], 1, accuracy: 1e-6)
+        XCTAssertEqual(v.vectors[1], 0)
+        XCTAssertEqual(v.vectors[2], -0.6, accuracy: 1e-6)
+        XCTAssertEqual(v.vectors[3], 0.8, accuracy: 1e-6)
+        XCTAssertNil(FoodVocab.load(json: header, bin: bin.dropLast()), "scale missing")
+        XCTAssertNil(FoodVocab.load(json: json(#"{"dim":1,"bits":4,"names":[{"en":"a"}]}"#), bin: Data([1, 0])), "unknown bits")
+    }
+
     func testLoadDefaultsScaleAndIgnoresExtraKeys() throws {
         let header = json(#"{"model":"MobileCLIP2-S2 dfndr2b","dim":1,"names":[{"en":"rice"}]}"#)
         XCTAssertEqual(FoodVocab.load(json: header, bin: half([0x3C00]))?.scale, 100)
