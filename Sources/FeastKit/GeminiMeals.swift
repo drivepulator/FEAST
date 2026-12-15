@@ -32,7 +32,7 @@ struct GeminiMeals: MealAnalyzing {
             // Without the second answer every part keeps Gemini's own values, marked as estimates:
             // better than a wrong food picked by name.
         }
-        return Plate(meal, matches: matches)
+        return Plate(meal, matches: matches, choices: questions.map(\.choices))
     }
 
     /// Checks a key without using any of the free limit.

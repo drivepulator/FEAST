@@ -1,5 +1,43 @@
 import Foundation
 
+/// How a food was cooked, as Gemini names it.
+enum Cooking: String, Codable {
+    case raw, boiled, steamed, grilled, roasted, panFried, stirFried, deepFried, stewed
+    /// Bread, dairy, oils, or not known.
+    case plain = "none"
+
+    var label: String? {
+        switch self {
+        case .raw: return "Raw"
+        case .boiled: return "Boiled"
+        case .steamed: return "Steamed"
+        case .grilled: return "Grilled"
+        case .roasted: return "Roasted"
+        case .panFried: return "Pan-fried"
+        case .stirFried: return "Stir-fried"
+        case .deepFried: return "Deep-fried"
+        case .stewed: return "Stewed"
+        case .plain: return nil
+        }
+    }
+
+    var isCooked: Bool { self != .raw && self != .plain }
+
+    /// What USDA names say for the same method, or the nearest one without added fat.
+    var usdaWords: [String] {
+        switch self {
+        case .grilled: return ["grilled", "broiled"]
+        case .roasted: return ["roasted", "baked", "dry heat"]
+        case .boiled: return ["boiled", "moist heat"]
+        case .steamed: return ["steamed", "boiled", "moist heat"]
+        case .stewed: return ["stewed", "braised", "simmered"]
+        case .panFried, .stirFried: return ["pan-broiled", "pan-browned", "grilled", "broiled"]
+        case .deepFried: return ["roasted", "baked", "grilled"]
+        case .raw, .plain: return []
+        }
+    }
+}
+
 /// The USDA food table in the app: about 7,400 foods from FoodData Central SR Legacy (public domain),
 /// made by `ml/usda.py`. Works offline. Photo meals take their nutrition from here.
 struct UsdaTable {
@@ -9,7 +47,8 @@ struct UsdaTable {
 
     init(foods: [Food]) {
         self.foods = foods
-        words = foods.map { Self.words($0.name) }
+        // The table writes both "rib eye" and "ribeye".
+        words = foods.map { f in Self.words(f.name).flatMap { w in [w] + (Self.synonyms[w] ?? []) } }
     }
 
     /// Read on first use and kept. Empty if the file is missing.
@@ -41,33 +80,45 @@ struct UsdaTable {
 
     /// Foods for a search you type: every word must start a word of the name.
     func search(_ query: String, limit: Int = 20) -> [Food] {
-        let q = Self.words(query)
+        let q = Self.queryWords(query)
         guard !q.isEmpty else { return [] }
-        return ranked(q, limit: limit) { w in q.allSatisfy { part in w.contains { $0.hasPrefix(part) } } }
+        return ranked(q, limit: limit) { _, w in q.allSatisfy { part in w.contains { $0.hasPrefix(part) } } }
     }
 
-    /// Possible matches for an ingredient, best first. Any word may match, the first counts double, and
+    /// Possible matches for an ingredient, best first. Any word may match; the first word and words that
+    /// name the kind or cut count double ("sirloin", not "steak" or "grilled"), and
     /// restaurant chains come last. With `fatSeparately` the cooking fat is its own line on the plate, so
-    /// foods whose values already include it are left out: oil is never counted twice.
-    func candidates(_ query: String, fatSeparately: Bool, limit: Int = 12) -> [Food] {
-        let q = Self.words(query)
+    /// foods whose values already include it are left out: oil is never counted twice. Names with the same
+    /// cooking method come first, and raw foods aren't offered for cooked ones (cooking drives water out).
+    func candidates(_ query: String, cooking: Cooking = .plain, fatSeparately: Bool, limit: Int = 12) -> [Food] {
+        let q = Self.queryWords(query)
         guard !q.isEmpty else { return [] }
-        return ranked(q, limit: limit, skip: fatSeparately ? Self.includesCookingFat : nil) { _ in true }
+        let method = cooking.usdaWords + (cooking == .deepFried && !fatSeparately ? ["fried"] : [])
+        return ranked(q, limit: limit, method: method) { name, w in
+            if cooking.isCooked && !w.filter({ ["raw", "uncooked", "unprepared", "unheated"].contains($0) }).isEmpty { return false }
+            if cooking == .raw && w.contains("cooked") { return false }
+            return !(fatSeparately && Self.includesCookingFat(name))
+        }
     }
 
-    private func ranked(_ q: [String], limit: Int, skip: ((String) -> Bool)? = nil, where keep: ([String]) -> Bool) -> [Food] {
+    private func ranked(_ q: [String], limit: Int, method: [String] = [], where keep: (String, [String]) -> Bool) -> [Food] {
+        let lean = q.contains("lean") && !q.contains("fat")
         var hits: [(score: Int, index: Int)] = []
         for (i, w) in words.enumerated() {
             var score = 0
             for (n, part) in q.enumerated() {
                 let s = w.contains(part) ? 3 : (w.contains(where: { $0.hasPrefix(part) }) ? 2 : 0)
-                score += n == 0 ? s * 2 : s
+                score += n == 0 || !Self.common.contains(part) ? s * 2 : s
             }
-            guard score > 0, keep(w) else { continue }
-            if let first = w.first, first.hasPrefix(q[0]) { score += 2 }
             let name = foods[i].name
+            guard score > 0, keep(name, w) else { continue }
+            if let first = w.first, first.hasPrefix(q[0]) { score += 2 }
             if Self.isChain(name) { score -= 4 }
-            if let skip, skip(name) { continue }
+            let lower = name.lowercased()
+            if method.contains(where: { lower.contains($0) }) { score += 3 }
+            // Meat is eaten with its fat unless you say it was trimmed.
+            if lower.contains("lean only") { score += lean ? 4 : -4 }
+            if lower.contains("all grades") { score += 1 }
             hits.append((score, i))
         }
         return hits.sorted { a, b in
@@ -77,6 +128,16 @@ struct UsdaTable {
         }
         .prefix(limit).map { foods[$0.index] }
     }
+
+    /// Names people use that the table spells another way.
+    private static let synonyms = ["entrecote": ["rib", "eye"], "entrec\u{f4}te": ["rib", "eye"], "ribeye": ["rib", "eye"],
+                                   "breadcrumb": ["bread", "crumb"]]
+
+    /// Words that say little about which food it is.
+    private static let common: Set<String> = ["cooked", "raw", "grilled", "broiled", "roasted", "baked", "boiled", "steamed", "braised",
+                                              "stewed", "steak", "meat", "fresh", "dry", "heat", "lean", "with", "without", "and", "fat", "skin"]
+
+    private static func queryWords(_ s: String) -> [String] { words(s).flatMap { synonyms[$0] ?? [$0] } }
 
     /// Lowercase words without a plural s, so "eggs" finds "Egg, whole".
     static func words(_ s: String) -> [String] {

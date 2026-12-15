@@ -73,7 +73,7 @@ struct PlateView: View {
         .sheet(item: $sheet) { s in
             switch s {
             case .swap(let i):
-                FoodPickerSheet(query: i.food.source == .estimate ? i.name : i.food.name) { f in
+                FoodPickerSheet(query: i.choices.isEmpty ? i.name : "", choices: i.choices.filter { $0.id != i.food.id }) { f in
                     plate.swap(i.id, for: f)
                     sheet = nil
                 }
@@ -147,8 +147,9 @@ struct PlateView: View {
                     if i.isEstimate || (i.isCookingFat && !i.fatEdited) {
                         Text("Estimate").font(.caption.weight(.semibold)).foregroundStyle(.orange)
                     } else if i.food.name != i.name {
-                        Text(i.food.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(i.food.name).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
+                    if !i.isCookingFat, let how = i.cooking.label { Text(how).font(.caption).foregroundStyle(.secondary) }
                     HStack(spacing: 6) {
                         Text("\(Int(i.nutrients.kcal.rounded())) kcal").font(.caption.weight(.semibold).monospacedDigit())
                         MacroLine(n: i.nutrients)

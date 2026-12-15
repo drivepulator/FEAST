@@ -60,6 +60,31 @@ final class UsdaTests: XCTestCase {
         XCTAssertFalse(UsdaTable.includesCookingFat("Chicken, broilers or fryers, breast, meat only, cooked, roasted"))
     }
 
+    /// An entrecote was once logged as chuck: the cut decides, with its fat unless it was trimmed.
+    func testSteakCuts() {
+        for q in ["beef rib eye steak cooked", "beef entrecote steak cooked", "aged beef entrecote", "beef ribeye cooked"] {
+            let found = usda.candidates(q, cooking: .grilled, fatSeparately: false)
+            XCTAssertEqual(found.count, 12, q)
+            XCTAssertTrue(found.prefix(5).allSatisfy { $0.name.lowercased().contains("rib eye") && $0.name.contains("lean and fat") }, "\(q): \(found.map(\.name))")
+            XCTAssertFalse(found.contains { $0.name.contains("chuck") }, q)
+        }
+        XCTAssertTrue(usda.candidates("beef rib eye steak lean cooked", cooking: .grilled, fatSeparately: false)[0].name.contains("lean only"))
+        XCTAssertTrue(usda.candidates("beef sirloin steak cooked grilled", cooking: .grilled, fatSeparately: true).prefix(5).allSatisfy { $0.name.contains("sirloin") })
+        XCTAssertTrue(usda.search("entrecote").contains { $0.name.contains("rib eye") })
+    }
+
+    func testCookingMethod() {
+        let thigh = "chicken thigh meat and skin"
+        XCTAssertTrue(usda.candidates(thigh, cooking: .roasted, fatSeparately: false)[0].name.contains("roasted"))
+        XCTAssertTrue(usda.candidates(thigh, cooking: .stewed, fatSeparately: false)[0].name.contains("stewed"))
+        for f in usda.candidates("beef rib eye steak", cooking: .grilled, fatSeparately: false, limit: 100) {
+            XCTAssertFalse(UsdaTable.words(f.name).contains("raw"), f.name)
+        }
+        for f in usda.candidates("salmon", cooking: .raw, fatSeparately: false, limit: 100) {
+            XCTAssertFalse(UsdaTable.words(f.name).contains("cooked"), f.name)
+        }
+    }
+
     func testTypedSearchNeedsEveryWord() {
         let found = usda.search("salmon atlantic cooked")
         XCTAssertFalse(found.isEmpty)
@@ -113,6 +138,21 @@ final class MealScanTests: XCTestCase {
         XCTAssertEqual(q.map(\.fatSeparately), [true, true, false, false])
         XCTAssertEqual(q[0].part.search, "chicken breast cooked")
         XCTAssertEqual(q[2].choices.first?.name, "Oil, canola")
+    }
+
+    func testCookingReachesTheQuestionAndThePlate() throws {
+        let steak = part("Entrecote", "beef rib eye steak cooked", "300", (271, 25, 0, 19)).dropLast() + #","cooking":"grilled"}"#
+        let odd = part("Pita", "bread pita", "60").dropLast() + #","cooking":"toasted over fire"}"#
+        let m = try MealScan.parseMeal(envelope(#"{"name":"x","dishes":[{"name":"x","parts":["# + steak + "," + odd + "]}]}"))
+        XCTAssertEqual(m.dishes[0].parts.map(\.cooking), [.grilled, .plain])
+        let q = MealScan.questions(m, usda: usda)
+        let sent = String(data: MealScan.matchRequest(model: "m", q), encoding: .utf8) ?? ""
+        XCTAssertTrue(sent.contains("grilled, about 271 kcal, 19 g fat per 100 g"))
+        var p = Plate(m, matches: [0: q[0].choices[0]], choices: q.map(\.choices))
+        XCTAssertEqual(p.items[0].cooking.label, "Grilled")
+        XCTAssertEqual(p.items[0].choices, q[0].choices)
+        p.swap(p.items[0].id, for: q[0].choices[1])
+        XCTAssertNil(p.items[0].cooking.label)
     }
 
     func testMatchesOnlyWhatWasOffered() throws {

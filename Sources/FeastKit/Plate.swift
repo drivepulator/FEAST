@@ -9,6 +9,9 @@ struct PlateItem: Identifiable, Equatable {
     var isCookingFat = false
     /// You set this fat's weight yourself, so it no longer follows the food it was cooked with.
     var fatEdited = false
+    var cooking: Cooking = .plain
+    /// Other foods it could be, offered first when you change it.
+    var choices: [Food] = []
 
     var nutrients: Nutrients { food.per100.scaled(toGrams: grams) }
     var isEstimate: Bool { food.source == .estimate }
@@ -40,14 +43,15 @@ struct Plate: Equatable {
     init() {}
 
     /// What Gemini saw, with a USDA food for each part it found one for (by part number, in plate order).
-    init(_ meal: ScannedMeal, matches: [Int: Food]) {
+    init(_ meal: ScannedMeal, matches: [Int: Food], choices: [[Food]] = []) {
         name = meal.name
         var n = 0
         for d in meal.dishes {
             var dish = PlateDish(name: d.name, items: [])
             for p in d.parts {
                 let food = matches[n] ?? Food(name: p.name, per100: p.per100, source: .estimate)
-                dish.items.append(PlateItem(name: p.name, food: food, grams: p.grams, isCookingFat: p.isCookingFat))
+                dish.items.append(PlateItem(name: p.name, food: food, grams: p.grams, isCookingFat: p.isCookingFat,
+                                            cooking: p.cooking, choices: choices.indices.contains(n) ? choices[n] : []))
                 n += 1
             }
             dishes.append(dish)
@@ -91,6 +95,8 @@ struct Plate: Equatable {
         guard let (d, i) = find(id) else { return }
         dishes[d].items[i].food = food
         dishes[d].items[i].name = food.displayName
+        // The new food's name says how it's cooked.
+        dishes[d].items[i].cooking = .plain
         if dishes[d].items.count == 1 { dishes[d].name = food.displayName }
     }
 

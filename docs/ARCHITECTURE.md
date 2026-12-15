@@ -42,7 +42,7 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | `Adaptive.swift` | `WeightTrend`, `CheckIn`, `Adaptive` | See "Learning your burn" below. |
 | `Describe.swift` | `Describe`, `PhotoLabels` | Typed logging with no model: splits on `, ; + and with עם` and new lines (decimal commas kept), reads grams, kg, ml, litres, counts, number words and `2x` in English and Hebrew, then matches each line with `FoodSearch` (English plurals made singular). Amount: grams if given, else count × the first serving (100 g without one), else the usual amount. `PhotoLabels.queries` turns Vision classifier labels into searches: confidence ≥ 0.1, generic labels (food, dish, plate…) dropped, at most 5. |
 | `FoodVocab.swift` | `FoodVocab` | The food model's names. `food-vocab.json` = `{model, dim, scale, bits, names: [{en, he?}]}`, `food-vocab.bin` = `names × dim` float16 little-endian (`bits` 16 or missing), or int8 values then a float16 scale per row (`bits` 8); rows are made length 1 on load. `top`: cosine with the normalised photo embedding × `scale` (the model's logit scale), softmax over the whole list, best first. |
-| `UsdaFoods.swift` | `UsdaTable` | The USDA table. Ids come from the FDC number, so never change the scheme. `search` (typed): every word must match. `candidates` (photo meals): any word may match, the first counts double, restaurant chains last; `fatSeparately` leaves out foods that already include cooking fat. |
+| `UsdaFoods.swift` | `UsdaTable` | The USDA table. Ids come from the FDC number, so never change the scheme. `search` (typed): every word must match. `candidates` (photo meals): any word may match; the first word and words naming the cut or kind count double, names with the same cooking method come first, raw foods aren't offered for cooked ones, "lean only" meat comes last unless asked for, restaurant chains last. `synonyms` covers names the table spells another way (entrecote is rib eye); `fatSeparately` leaves out foods that already include cooking fat. |
 | `MealScan.swift` | `ScannedMeal`, `MealScan`, `MealScanError` | The two Gemini prompts, the JSON formats, and reading the answers. Grams are kept in 1–3,000; impossible nutrition is worked out again from the macros. |
 | `Plate.swift` | `Plate`, `PlateDish`, `PlateItem` | What's about to be logged. Dish weight: parts keep their shares. Part weight: only that part, and the dish's cooking fat follows until you set it. |
 | `GeminiMeals.swift` | `MealAnalyzing`, `GeminiMeals` | The network side, with the request function passed in so tests need no network. |
@@ -126,8 +126,8 @@ Not in v1, on purpose: fight-week water and sodium manipulation. It only appears
 
 Two requests to Google's Gemini API (`v1beta/interactions`, `store: false`) with your own key:
 
-1. Photo and description → dishes, parts, grams, and any cooking fat as a part of its own.
-2. Up to 12 USDA candidates per part → the same food in the same state, or none.
+1. Photo and description → dishes, parts with their exact cut and cooking method, grams, and any cooking fat as a part of its own.
+2. Up to 12 USDA candidates per part → the same cut or kind, then the nearest cooking method, or none. The shortlist stays with the part as **Close matches** when you tap it.
 
 - **Numbers:** nutrition comes from the USDA table. Grams are Gemini's estimates for you to correct. With no matching food, or when the second request fails, the part keeps Gemini's own values and is marked **Estimate**. This is the one place a number doesn't come from a published source, so it must always be marked.
 - **Oil is never counted twice.** When a dish has a cooking-fat part, its other parts are looked up without frying words, and foods that already include the fat (fried, breaded, sautéed, scrambled, restaurant dishes) aren't offered.

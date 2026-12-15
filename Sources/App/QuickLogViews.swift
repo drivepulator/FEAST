@@ -318,6 +318,8 @@ struct DescribeView: View {
 /// Search your foods, the basics and Open Food Facts, and pick one.
 struct FoodPickerSheet: View {
     @State var query: String
+    /// Likely foods, shown until you type.
+    var choices: [Food] = []
     let onPick: (Food) -> Void
 
     @EnvironmentObject private var store: Store
@@ -328,6 +330,9 @@ struct FoodPickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if query.isEmpty && !choices.isEmpty {
+                    Section("Close matches") { ForEach(choices) { f in row(f) } }
+                }
                 let local = FoodSearch.search(store.allFoods, query: Describe.singular(query), uses: FoodLog.uses(store.entries))
                 if !local.isEmpty {
                     Section("Your foods and basics") { ForEach(local) { f in row(f) } }
@@ -364,7 +369,7 @@ struct FoodPickerSheet: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(f.displayName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                Text("\(Int(f.per100.kcal.rounded())) kcal / 100 \(f.unit)").font(.caption).foregroundStyle(.secondary)
+                Text("\(Int(f.per100.kcal.rounded())) kcal, \(f.per100.fat.macro) g fat / 100 \(f.unit)").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

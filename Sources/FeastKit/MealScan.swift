@@ -8,6 +8,7 @@ struct ScannedPart: Equatable {
     var grams: Double
     /// Oil or butter that stayed in the food after frying.
     var isCookingFat: Bool
+    var cooking: Cooking = .plain
     /// Gemini's own values, used only when no USDA food fits.
     var per100: Nutrients
 }
@@ -41,12 +42,13 @@ enum MealScan {
     static let ingredientsPrompt = """
     List everything eaten in this meal so it can be weighed and logged.
     - dishes: each separate thing on the plate. parts: what the dish is made of. A plain food is a dish with one part.
-    - Split mixed dishes into the ingredients that matter for calories, sauces included. Skip salt, pepper, herbs and spices.
+    - Split mixed dishes into the ingredients that matter for calories, sauces included. Breading or batter is a part of its own (dry crumbs or flour), never in the meat's name, search or values. Skip salt, pepper, herbs and spices.
     - grams: the food as served, as a kitchen scale would show it now. Count pieces first (two egg halves are one egg, 50 g). Weights in the description win over what you see.
     - Cooking fat: if a part was fried, sauteed or stir-fried, add one separate part to that dish for the oil or butter that stayed in the food (not what was left in the pan), with isCookingFat true. Then describe the other parts without that fat. isCookingFat is false for everything else, dressings included.
     - The description tells you what the photo can't show. Trust it. Don't add foods that are neither visible nor described, except cooking fat and what a sauce or dough is made with.
-    - name: short, in the language of the description (English if there is none).
-    - search: English words for a USDA food table, main food first, with its state, such as "rice white cooked", "bread crumbs dry", "peppers sweet red raw", "chicken breast cooked roasted", "oil canola". Never "fried", "sauteed", "scrambled" or "breaded" when the fat is its own part.
+    - cooking: how that part was cooked, from the description first, then from how it looks (grill marks, crust, browning). raw only if it's eaten raw. none for bread, dairy, sauces, oils and packaged food.
+    - name: short, in the language of the description (English if there is none). Keep the cut or kind ("Entrecote", not "Steak").
+    - search: English words for a USDA food table, main food first, with its exact cut or kind and cooked or raw as it was eaten, such as "beef rib eye steak cooked", "rice white cooked", "bread crumbs dry", "peppers sweet red raw", "chicken breast cooked roasted", "oil canola". Translate cuts to their US names (entrecote is rib eye, Israeli sinta is strip loin, pargit is chicken thigh). If the cut isn't given, judge it from shape and marbling. Say "lean" only if the fat was cut off, and skin or no skin for poultry. Never "fried", "sauteed", "scrambled" or "breaded" when the fat is its own part.
     - kcal100, protein100, carbs100, fat100: your best values per 100 g of the part as served.
     - If there is no food, return no dishes.
     """
@@ -61,7 +63,7 @@ enum MealScan {
 
     static func parseMeal(_ data: Data) throws -> ScannedMeal {
         struct Part: Decodable {
-            var name: String, search: String, grams: Double, isCookingFat: Bool
+            var name: String, search: String, grams: Double, isCookingFat: Bool, cooking: String?
             var kcal100: Double, protein100: Double, carbs100: Double, fat100: Double
         }
         struct Dish: Decodable { var name: String, parts: [Part] }
@@ -72,7 +74,7 @@ enum MealScan {
         let dishes = meal.dishes.compactMap { d -> ScannedDish? in
             let parts = d.parts.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(left).map {
                 ScannedPart(name: $0.name.trimmingCharacters(in: .whitespaces), search: $0.search, grams: Plate.clamp($0.grams),
-                            isCookingFat: $0.isCookingFat,
+                            isCookingFat: $0.isCookingFat, cooking: $0.cooking.flatMap(Cooking.init(rawValue:)) ?? .plain,
                             per100: plausible(Nutrients(kcal: $0.kcal100, protein: $0.protein100, carbs: $0.carbs100, fat: $0.fat100)))
             }
             left -= parts.count
@@ -112,7 +114,7 @@ enum MealScan {
                 let apart = d.hasCookingFat && !p.isCookingFat
                 var q = p
                 if apart { q.search = withoutFrying(p.search) }
-                return Question(part: q, dish: d.name, fatSeparately: apart, choices: usda.candidates(q.search, fatSeparately: apart))
+                return Question(part: q, dish: d.name, fatSeparately: apart, choices: usda.candidates(q.search, cooking: p.cooking, fatSeparately: apart))
             }
         }
     }
@@ -126,18 +128,23 @@ enum MealScan {
 
     static func matchRequest(model: String, _ questions: [Question]) -> Data {
         var text = """
-        For each food pick the table entry that is the same food in the same state (raw or cooked, lean or fatty). choice is its number, or -1 if none is close. \
-        Where it says fat counted separately, the cooking fat is already logged: pick the plain cooked food (for an egg, poached or boiled).
+        For each food pick the table entry that is the same food: first the same cut or kind, then the same cooking method, then with its fat unless it says lean. choice is its number. \
+        The kcal and fat after "about" are only a guess, so don't reject an entry because they differ. A near cooking method is fine (baked for roasted). choice is -1 only if no entry is that food. \
+        Where it says fat counted separately, the cooking fat is already logged: pick that food grilled, broiled, baked or roasted (for an egg, poached or boiled). \
+        A different cut is not the same food: sirloin is not tenderloin, rib eye is not chuck.
 
         """
         for (n, q) in questions.enumerated() {
             text += "\npart \(n): \(q.part.search)"
-            text += q.fatSeparately ? ", fat counted separately\n"
-                : " (\(q.part.name), in \(q.dish)), about \(Int(q.part.per100.kcal.rounded())) kcal per 100 g\n"
-            for (i, f) in q.choices.enumerated() { text += "  \(i): \(f.name) [\(Int(f.per100.kcal.rounded())) kcal]\n" }
+            let how = q.part.cooking.label.map { ", " + $0.lowercased() } ?? ""
+            text += q.fatSeparately ? "\(how), fat counted separately\n"
+                : " (\(q.part.name), in \(q.dish))\(how), about \(values(q.part.per100)) per 100 g\n"
+            for (i, f) in q.choices.enumerated() { text += "  \(i): \(f.name) [\(values(f.per100))]\n" }
         }
         return body(model: model, input: [["type": "text", "text": text]], schema: matchSchema)
     }
+
+    private static func values(_ n: Nutrients) -> String { "\(Int(n.kcal.rounded())) kcal, \(Int(n.fat.rounded())) g fat" }
 
     /// Part number → the USDA food picked. Anything that wasn't offered is ignored.
     static func parseMatches(_ data: Data, _ questions: [Question]) throws -> [Int: Food] {
@@ -186,7 +193,8 @@ enum MealScan {
 
     private static var mealSchema: [String: Any] {
         let text = ["type": "string"], number = ["type": "number"]
-        let part = object(["name": text, "search": text, "grams": number, "isCookingFat": ["type": "boolean"],
+        let cooking: [String: Any] = ["type": "string", "enum": ["raw", "boiled", "steamed", "grilled", "roasted", "panFried", "stirFried", "deepFried", "stewed", "none"]]
+        let part = object(["name": text, "search": text, "grams": number, "isCookingFat": ["type": "boolean"], "cooking": cooking,
                            "kcal100": number, "protein100": number, "carbs100": number, "fat100": number])
         return object(["name": text, "dishes": list(object(["name": text, "parts": list(part)]))])
     }
