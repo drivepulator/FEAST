@@ -16,6 +16,8 @@ final class Store: ObservableObject {
     @Published private(set) var checkIns: [CheckIn] = []
     /// Days you said weren't fully logged (start of day): left out when FEAST learns your burn.
     @Published private(set) var incompleteDays: Set<Date> = []
+    /// The targets you were shown each day (start of day), so a new goal doesn't rewrite how past days went.
+    @Published private(set) var pastTargets: [Date: DayTarget] = [:]
     /// Menstrual cycle start dates from Apple Health, for female users who track them.
     @Published var cycleStarts: [Date] = []
     /// The shared family file (FIGHT's and LIFT's entries), nil without the App Group.
@@ -35,6 +37,7 @@ final class Store: ObservableObject {
         savedMeals = read("meals.json") ?? []
         checkIns = read("checkins.json") ?? []
         incompleteDays = Set((read("days.json") as [Date]?) ?? [])
+        pastTargets = Dictionary(((read("targets.json") as [DayTarget]?) ?? []).map { ($0.day, $0) }, uniquingKeysWith: { _, b in b })
     }
 
     var isSetUp: Bool { profile != nil }
@@ -249,6 +252,30 @@ final class Store: ObservableObject {
         return Targets.day(p, sessions: training(on: day))
     }
 
+    /// Keeps today's targets as they are now, and any day since the app was last open.
+    private func rememberTargets(now: Date = Date()) {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        let first = pastTargets.keys.max() ?? entries.first.map { cal.startOfDay(for: $0.date) } ?? today
+        var day = max(min(first, today), cal.date(byAdding: .day, value: -730, to: today) ?? today)
+        var all = pastTargets
+        while day <= today {
+            if day == today || all[day] == nil, let t = targets(on: day) { all[day] = DayTarget(day: day, t) }
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        guard all != pastTargets else { return }
+        pastTargets = all
+        write(all.values.sorted { $0.day < $1.day }, "targets.json")
+    }
+
+    /// Every day from the first thing logged (at most two years back) to today, for Progress.
+    func records(now: Date = Date()) -> [DayRecord] {
+        Analysis.records(entries: entries, water: water, weighIns: weighIns, incomplete: incompleteDays, now: now,
+                         target: { day in self.pastTargets[day] ?? self.targets(on: day).map { DayTarget(day: day, $0) } },
+                         waterTarget: { self.waterTarget(on: $0) }, sessions: { self.training(on: $0) })
+    }
+
     /// Drinks to aim for today (ml).
     func waterTarget(on day: Date) -> Double? {
         guard let p = profile else { return nil }
@@ -284,6 +311,7 @@ final class Store: ObservableObject {
 
     /// Today's meal plan for the widgets; reloads them only when something changed.
     func publishWidget() {
+        rememberTargets()
         guard let t = targets(on: Date()) else { return }
         let meals = mealPlan(on: Date()).map {
             MealsSnapshot.Meal(time: $0.time, title: $0.kind.name, symbol: $0.kind.symbol, protein: $0.protein.rounded(),
@@ -302,7 +330,7 @@ final class Store: ObservableObject {
 
     func resetAll() {
         PhotoMealAccess.remove()
-        for f in ["profile.json", "foods.json", "entries.json", "water.json", "weighins.json", "meals.json", "checkins.json", "days.json"] {
+        for f in ["profile.json", "foods.json", "entries.json", "water.json", "weighins.json", "meals.json", "checkins.json", "days.json", "targets.json"] {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
         }
         profile = nil
@@ -313,6 +341,7 @@ final class Store: ObservableObject {
         savedMeals = []
         checkIns = []
         incompleteDays = []
+        pastTargets = [:]
     }
 
     // MARK: Files

@@ -105,6 +105,9 @@ enum Adaptive {
         var windowDays: Int
         /// The window was one full menstrual cycle, start to start.
         var cycleAligned: Bool
+        /// Half the width of the 95 % range around the burn: how far scale noise and days that weren't
+        /// logged could have moved it. Food logged wrongly isn't in it.
+        var margin: Double
     }
 
     /// The window to learn from: the last 21 days up to yesterday; for someone with cycle data, one
@@ -125,6 +128,14 @@ enum Adaptive {
     static func estimate(profile p: Profile, entries: [Entry], weighIns: [WeighIn], incompleteDays: Set<Date>,
                          trainingKcal: (Date) -> Double, cycleStarts: [Date] = [], now: Date,
                          calendar: Calendar = .current) -> Estimate? {
+        estimate(profile: p, kcal: FoodLog.kcalByDay(entries, calendar: calendar), weighIns: weighIns, incompleteDays: incompleteDays,
+                 trainingKcal: trainingKcal, cycleStarts: cycleStarts, now: now, calendar: calendar)
+    }
+
+    /// The same from daily calories, so a whole history can be worked out without rereading the log each time.
+    static func estimate(profile p: Profile, kcal: [Date: Double], weighIns: [WeighIn], incompleteDays: Set<Date>,
+                         trainingKcal: (Date) -> Double, cycleStarts: [Date] = [], now: Date,
+                         calendar: Calendar = .current) -> Estimate? {
         let w = window(now: now, cycleStarts: cycleStarts, calendar: calendar)
         var days: [Date] = []
         var d = w.start
@@ -139,8 +150,7 @@ enum Adaptive {
         let incomplete = Set(incompleteDays.map { calendar.startOfDay(for: $0) })
         let logged = days.compactMap { day -> Double? in
             guard !incomplete.contains(day) else { return nil }
-            let kcal = FoodLog.totals(FoodLog.day(entries, day, calendar: calendar)).kcal
-            return kcal > 0 ? kcal : nil
+            return kcal[day].flatMap { $0 > 0 ? $0 : nil }
         }
         let needed = w.cycle ? Int((Double(days.count) * 2 / 3).rounded(.up)) : minLoggedDays
         guard logged.count >= needed else { return nil }
@@ -157,7 +167,30 @@ enum Adaptive {
         let burn = intake - stored
         return Estimate(observedBaseline: (burn - training).rounded(), observedBurn: burn.rounded(), intake: intake.rounded(),
                         training: training.rounded(), weeklyChange: slope * 7, loggedDays: logged.count,
-                        windowDays: days.count, cycleAligned: w.cycle)
+                        windowDays: days.count, cycleAligned: w.cycle,
+                        margin: margin(inWindow, slope: slope, kcalPerKg: Energy.kcalPerKg(p), logged: logged, days: days.count).rounded())
+    }
+
+    /// The 95 % margin of the burn (kcal a day): the standard error of the fitted weight slope, plus the
+    /// standard error of mean intake from the days that weren't logged (none when every day was).
+    static func margin(_ w: [WeighIn], slope: Double, kcalPerKg: Double, logged: [Double], days: Int) -> Double {
+        guard w.count > 2, let first = w.map(\.date).min() else { return 0 }
+        let xs = w.map { $0.date.timeIntervalSince(first) / 86_400 }, ys = w.map(\.kg)
+        let mx = xs.reduce(0, +) / Double(xs.count), my = ys.reduce(0, +) / Double(ys.count)
+        let sxx = xs.map { ($0 - mx) * ($0 - mx) }.reduce(0, +)
+        let left = zip(xs, ys).map { x, y in let r = y - my - slope * (x - mx); return r * r }.reduce(0, +)
+        let free = w.count - 2
+        let weight = sxx > 0 ? (left / Double(free) / sxx).squareRoot() * kcalPerKg : 0
+
+        var food = 0.0
+        if logged.count > 1, logged.count < days {
+            let m = logged.reduce(0, +) / Double(logged.count)
+            let variance = logged.map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(logged.count - 1)
+            food = (variance / Double(logged.count) * (1 - Double(logged.count) / Double(days))).squareRoot()
+        }
+        // Student's t for 95 %, by degrees of freedom: few weigh-ins mean a much wider range.
+        let t = [12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23]
+        return (free <= t.count ? t[free - 1] : 2.1) * (weight * weight + food * food).squareRoot()
     }
 
     /// Least-squares slope (kg a day); nil unless the readings span at least 13 days.

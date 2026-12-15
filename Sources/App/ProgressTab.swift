@@ -1,487 +1,401 @@
 import SwiftUI
 import Charts
 
-/// How it's going: the weight trend, what you really burn, and the last two weeks of eating.
-/// The big charts and the weigh-in list are folded away under "More".
+/// A number with its own screen.
+enum Metric: Hashable {
+    case weight, burn, training, water
+    case nutrient(Nutrient)
+
+    var name: String {
+        switch self {
+        case .weight: return "Weight trend"
+        case .burn: return "Your burn"
+        case .training: return "Training"
+        case .water: return "Water"
+        case .nutrient(let n): return n.name
+        }
+    }
+
+    var unit: String {
+        switch self {
+        case .weight: return "kg"
+        case .burn: return "kcal"
+        case .training: return "h"
+        case .water: return "L"
+        case .nutrient(let n): return n.unit
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .weight: return Theme.accent
+        case .burn: return Color(red: 1.0, green: 0.55, blue: 0.38)
+        case .training: return Color(red: 0.62, green: 0.55, blue: 1.0)
+        case .water: return Theme.water
+        case .nutrient(let n):
+            switch n {
+            case .kcal: return Color(red: 0.42, green: 0.62, blue: 1.0)
+            case .protein: return Theme.protein
+            case .carbs: return Theme.carbs
+            case .fat: return Theme.fat
+            case .fiber: return Color(red: 0.45, green: 0.80, blue: 0.50)
+            case .sugar: return Color(red: 0.95, green: 0.55, blue: 0.80)
+            case .sodium: return Color(red: 0.72, green: 0.58, blue: 0.95)
+            }
+        }
+    }
+
+    /// Drawn as a line (it moves slowly) rather than a bar per day.
+    var isLine: Bool { self == .weight || self == .burn }
+
+    func text(_ value: Double, signed: Bool = false) -> String {
+        let decimals = self == .weight || self == .training || self == .water ? 1 : 0
+        // "-0" reads as a change when there isn't one.
+        let v = abs(value) < (decimals == 1 ? 0.05 : 0.5) ? 0 : value
+        let body = v.magnitude.formatted(.number.precision(.fractionLength(decimals)))
+        return (v < 0 ? "−" : signed && v > 0 ? "+" : "") + body
+    }
+}
+
+/// Everything Progress draws, worked out once per change instead of in every chart.
+struct ProgressData {
+    var records: [DayRecord] = []
+    var trend: [WeightTrend.Point] = []
+    var burn: [ChartPoint] = []
+    var findings: [Analysis.Finding] = []
+
+    func points(_ m: Metric) -> [ChartPoint] {
+        switch m {
+        case .weight: return Analysis.series(trend)
+        case .burn: return burn
+        case .nutrient(let n): return Analysis.series(n, records)
+        case .training: return records.map { ChartPoint(day: $0.day, value: $0.trainingHours) }
+        case .water:
+            let today = records.last?.day
+            return records.filter { $0.water > 0 }.map {
+                ChartPoint(day: $0.day, value: $0.water / 1000, target: $0.waterTarget.map { $0 / 1000 }, partial: $0.day == today)
+            }
+        }
+    }
+}
+
+enum ProgressRoute: Hashable {
+    case metric(Metric)
+    case nutrition
+}
+
+/// How it's going: what stands out, then a card per number. Every card opens its own screen.
 struct ProgressTab: View {
     @EnvironmentObject private var store: Store
+    @EnvironmentObject private var nav: AppNav
+    @State private var data: ProgressData?
+    @State private var path: [ProgressRoute] = Demo.route
+
+    /// What Progress is drawn from. Nothing is worked out while another tab is showing.
+    private struct Key: Equatable {
+        var showing: Bool
+        var day: Date
+        var entries: [Entry]
+        var water: [WaterEntry]
+        var weighIns: [WeighIn]
+        var incomplete: Set<Date>
+        var profile: Profile?
+        var family: FamilyFile?
+        var cycles: [Date]
+    }
+
+    private var key: Key {
+        Key(showing: nav.tab == .progress, day: Calendar.current.startOfDay(for: Date()), entries: store.entries,
+            water: store.water, weighIns: store.weighIns, incomplete: store.incompleteDays, profile: store.profile,
+            family: store.family, cycles: store.cycleStarts)
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
-                VStack(spacing: 16) {
-                    weightCard
-                    burnCard
-                    caloriesCard
-                    proteinCard
-                    MoreSection("More charts", subtitle: "Weight, burn, macros, training, fibre, sodium, water", key: "charts") {
-                        BigCharts()
-                    }
-                    MoreSection("Weigh-ins", subtitle: "Leave out a water cut", key: "weighins") {
-                        WeighInList()
-                    }
-                }
-                .padding(16)
+                if let data { dashboard(data) } else { ProgressView().padding(.top, 80).frame(maxWidth: .infinity) }
             }
+            .defaultScrollAnchor(Demo.anchor)
             .background(Theme.canvas.ignoresSafeArea())
             .navigationTitle("Progress")
             .familyToolbar()
-        }
-    }
-
-    private struct Day: Identifiable {
-        let day: Date
-        let eaten: Nutrients
-        let target: DayTargets?
-        var id: Date { day }
-    }
-
-    private var days: [Day] {
-        FoodLog.daily(store.entries, days: 14).map { d in Day(day: d.day, eaten: d.total, target: store.targets(on: d.day)) }
-    }
-
-    // MARK: Weight
-
-    private var weightCard: some View {
-        let cutoff = Date().addingTimeInterval(-60 * 86_400)
-        let points = store.weightTrend.filter { $0.day >= cutoff }
-        let perWeek = ProgressMath.trendPerWeek(store.weightTrend)
-        return VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("Body weight")
-            HStack {
-                BigNumber(value: points.last.map { String(format: "%.1f", $0.trend) } ?? "–", label: "kg, trend")
-                BigNumber(value: perWeek.map { String(format: "%+.2f kg", $0) } ?? "–", label: "per week")
-            }
-            if points.filter({ $0.raw != nil }).count >= 2 {
-                WeightChart(points: points, height: 150)
-            } else {
-                Text("Weigh in each morning on Today. Two weeks of readings show the real trend.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            if let p = store.profile, p.goal != .maintain, let perWeek, let now = points.last?.trend {
-                let rate = perWeek / now
-                let want = p.goal == .cut ? -p.weeklyRate : p.weeklyRate
-                let onPlan = abs(rate - want) < 0.0025
-                Text(onPlan ? "On plan." : (rate < want ? "Slower than planned." : "Faster than planned."))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(onPlan ? Color.green : Color.orange)
-            }
-            Text("Line: your trend, which smooths out water and food in the gut. Dots: the scale.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .card()
-    }
-
-    // MARK: Burn
-
-    private var burnCard: some View {
-        let formula = store.profile.map { Energy.formulaBaseline($0) } ?? 0
-        let learned = store.profile?.learnedBaseline
-        let estimate = store.estimate()
-        let logged = min(ProgressMath.loggedDays(store.entries, incomplete: store.incompleteDays, days: Adaptive.windowDays),
-                         Adaptive.minLoggedDays)
-        return VStack(alignment: .leading, spacing: 10) {
-            SectionTitle("Your burn")
-            HStack {
-                BigNumber(value: "\(Int(learned ?? formula))", label: learned == nil ? "kcal a day, formula" : "kcal a day, learned")
-                BigNumber(value: estimate.map { "\(Int($0.observedBaseline))" } ?? "–", label: "your log says")
-            }
-            if estimate == nil {
-                ProgressView(value: Double(logged), total: Double(Adaptive.minLoggedDays))
-                    .tint(Theme.accent)
-                Text("Learning: \(logged) of \(Adaptive.minLoggedDays) days logged. Log everything you eat and weigh in a few times a week. After two weeks FEAST checks in once a week.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                Text("Outside training. Each day's sessions are added on top.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .card()
-    }
-
-    // MARK: Calories
-
-    private var caloriesCard: some View {
-        let d = days
-        let logged = d.filter { $0.eaten.kcal > 0 }
-        let avg = logged.isEmpty ? 0 : logged.map(\.eaten.kcal).reduce(0, +) / Double(logged.count)
-        return VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("Calories · last 14 days")
-            Chart {
-                ForEach(d) { day in
-                    BarMark(x: .value("Day", day.day, unit: .day), y: .value("kcal", day.eaten.kcal))
-                        .foregroundStyle(Theme.accent)
-                    if let t = day.target {
-                        RuleMark(xStart: .value("Day", day.day.addingTimeInterval(3600 * 2)),
-                                 xEnd: .value("Day", day.day.addingTimeInterval(3600 * 22)),
-                                 y: .value("Target", t.kcal))
-                            .foregroundStyle(Color.white.opacity(0.7))
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                    }
+            .navigationDestination(for: ProgressRoute.self) { r in
+                switch r {
+                case .metric(let m): MetricView(metric: m, data: data ?? ProgressData())
+                case .nutrition: NutritionView(records: data?.records ?? [])
                 }
             }
-            .chartXAxis { AxisMarks(values: .stride(by: .day, count: 2)) { _ in AxisValueLabel(format: .dateTime.day()) } }
-            .frame(height: 170)
-            HStack {
-                BigNumber(value: logged.isEmpty ? "–" : "\(Int(avg))", label: "average kcal")
-                BigNumber(value: "\(logged.count)", label: "days logged")
+        }
+        .task(id: key) { await load() }
+    }
+
+    private func load() async {
+        guard nav.tab == .progress, let p = store.profile else { return }
+        let records = store.records(), trend = store.weightTrend
+        let weighIns = store.weighIns, incomplete = store.incompleteDays
+        let cycles = p.sex == .female ? store.cycleStarts : []
+        let made = await Task.detached(priority: .userInitiated) {
+            ProgressData(records: records, trend: trend,
+                         burn: Analysis.burn(profile: p, records: records, weighIns: weighIns, incomplete: incomplete, cycleStarts: cycles),
+                         findings: Analysis.findings(records: records, trend: trend, profile: p, now: Date()))
+        }.value
+        guard !Task.isCancelled else { return }
+        data = made
+    }
+
+    // MARK: Dashboard
+
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    private func dashboard(_ d: ProgressData) -> some View {
+        VStack(spacing: 24) {
+            if !d.findings.isEmpty { findings(Array(d.findings.prefix(3))) }
+            section("Trends") {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    MetricCard(metric: .weight, data: d)
+                    MetricCard(metric: .burn, data: d)
+                    MetricCard(metric: .nutrient(.kcal), data: d)
+                    MetricCard(metric: .training, data: d)
+                }
             }
-            Text("Bars: eaten. Lines: that day's target, which follows the training that day.")
-                .font(.caption).foregroundStyle(.secondary)
+            section("Nutrition") {
+                NutritionCard(records: d.records)
+                LazyVGrid(columns: columns, spacing: 12) {
+                    MetricCard(metric: .nutrient(.protein), data: d)
+                    MetricCard(metric: .nutrient(.carbs), data: d)
+                    MetricCard(metric: .nutrient(.fat), data: d)
+                    MetricCard(metric: .water, data: d)
+                }
+            }
+            section("Habits") {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    HabitCard(title: "Food logged", color: Metric.nutrient(.kcal).color, records: d.records, done: \.logged)
+                    HabitCard(title: "Weigh-in", color: Metric.weight.color, records: d.records, done: \.weighed)
+                }
+            }
         }
-        .card()
+        .padding(16)
     }
 
-    private var proteinCard: some View {
-        let d = days.filter { $0.eaten.kcal > 0 }
-        let hit = d.filter { day in day.target.map { day.eaten.protein >= $0.protein * 0.9 } ?? false }.count
-        return VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("Protein")
-            Text(d.isEmpty ? "Nothing logged yet." : "Target hit on \(hit) of \(d.count) days logged.")
-                .font(.headline)
-            Text("Within 10 % of the day's protein counts as hit.").font(.caption).foregroundStyle(.secondary)
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
+    private func findings(_ list: [Analysis.Finding]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle("What stands out")
+            ForEach(list) { f in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: f.good ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .foregroundStyle(f.good ? Theme.accent : Color.orange)
+                        .accessibilityLabel(f.good ? "Good" : "Worth a look")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(f.title).font(.subheadline.weight(.semibold))
+                        Text(f.detail).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
         .card()
     }
 }
 
-// MARK: - Helpers
+// MARK: - Cards
 
-enum ProgressMath {
-    /// Trend change over the last 14 days, in kg a week.
-    static func trendPerWeek(_ points: [WeightTrend.Point]) -> Double? {
-        guard let last = points.last, points.count >= 8 else { return nil }
-        let back = points[max(0, points.count - 15)]
-        let days = last.day.timeIntervalSince(back.day) / 86_400
-        return days >= 7 ? (last.trend - back.trend) / days * 7 : nil
+/// A small chart, the number, and a way in.
+private struct MetricCard: View {
+    let metric: Metric
+    let data: ProgressData
+
+    private func daysBack(_ n: Int) -> Date {
+        let today = Calendar.current.startOfDay(for: Date())
+        return Calendar.current.date(byAdding: .day, value: -n, to: today) ?? today
     }
 
-    /// Days among the last `days` (up to yesterday) with food logged and not marked incomplete.
-    static func loggedDays(_ entries: [Entry], incomplete: Set<Date>, days: Int, now: Date = Date()) -> Int {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: now)
-        return (1...days).filter { back in
-            guard let d = cal.date(byAdding: .day, value: -back, to: today), !incomplete.contains(d) else { return false }
-            return FoodLog.totals(FoodLog.day(entries, d)).kcal > 0
-        }.count
+    /// Lines show a month, because a week of a smoothed line is nearly flat. Bars show the last 7 days.
+    private var points: [ChartPoint] {
+        let start = daysBack(metric.isLine ? 30 : 6)
+        return data.points(metric).filter { $0.day >= start }
     }
-}
 
-/// Trend line over the scale's dots.
-private struct WeightChart: View {
-    let points: [WeightTrend.Point]
-    let height: CGFloat
+    private var value: String? {
+        switch metric {
+        case .weight, .burn: return points.last.map { metric.text($0.value) }
+        case .training: return points.isEmpty ? nil : metric.text(points.map(\.value).reduce(0, +))
+        case .nutrient, .water: return Analysis.average(points).map { metric.text($0) }
+        }
+    }
+
+    private var caption: String {
+        metric.isLine ? "Last 30 days" : metric == .training ? "Last 7 days, total" : "Last 7 days, average"
+    }
 
     var body: some View {
-        Chart {
-            ForEach(points) { p in
-                LineMark(x: .value("Day", p.day), y: .value("Trend", p.trend))
-                    .foregroundStyle(Theme.accent)
-                    .lineStyle(StrokeStyle(lineWidth: 3))
+        NavigationLink(value: ProgressRoute.metric(metric)) {
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(metric.name).font(.subheadline.weight(.semibold))
+                    Text(caption).font(.caption2).foregroundStyle(.secondary)
+                }
+                chart.frame(height: 52)
+                Divider()
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(value ?? "–").font(Theme.number(20))
+                    Text(metric.unit).font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                }
+                .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .padding(14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(metric.name), \(value.map { "\($0) \(metric.unit)" } ?? "no data yet"), \(caption)")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    @ViewBuilder private var chart: some View {
+        let p = points
+        if p.count < (metric.isLine ? 2 : 1) {
+            Text(metric == .burn ? "Needs two weeks of food and weigh-ins" : "Nothing yet")
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if metric.isLine {
+            Chart(p) { q in
+                LineMark(x: .value("Day", q.day), y: .value(metric.name, q.value))
+                    .foregroundStyle(metric.color)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .interpolationMethod(.monotone)
             }
-            ForEach(points.filter { $0.raw != nil }) { p in
-                PointMark(x: .value("Day", p.day), y: .value("Scale", p.raw ?? p.trend))
-                    .foregroundStyle(Color.gray.opacity(0.7))
-                    .symbolSize(18)
+            // At least 1 kg or 200 kcal tall, so a steady line looks steady.
+            .chartYScale(domain: MetricChart.domain(p.map(\.value), least: metric == .weight ? 1 : 200))
+            .chartXAxis(.hidden).chartYAxis(.hidden)
+        } else {
+            Chart(p) { q in
+                BarMark(x: .value("Day", q.day, unit: .day), y: .value(metric.name, q.value), width: .ratio(0.6))
+                    .foregroundStyle(metric.color.opacity(q.partial ? 0.4 : 1))
+                    .cornerRadius(3)
             }
+            .chartXScale(domain: daysBack(6)...daysBack(-1))
+            .chartXAxis(.hidden).chartYAxis(.hidden)
         }
-        .chartYScale(domain: .automatic(includesZero: false))
-        .frame(height: height)
     }
 }
 
-// MARK: - Big charts
-
-private struct BigCharts: View {
-    @EnvironmentObject private var store: Store
-
-    struct Day: Identifiable {
-        let day: Date
-        let eaten: Nutrients
-        let target: DayTargets?
-        let water: Double
-        let waterTarget: Double?
-        var id: Date { day }
-        var logged: Bool { eaten.kcal > 0 }
-    }
-
-    private var month: [Day] {
-        FoodLog.daily(store.entries, days: 30).map { d in
-            Day(day: d.day, eaten: d.total, target: store.targets(on: d.day),
-                water: store.water(on: d.day), waterTarget: store.waterTarget(on: d.day))
-        }
-    }
+/// Thirty squares, one a day, newest at the bottom right.
+private struct HabitCard: View {
+    let title: String
+    let color: Color
+    let records: [DayRecord]
+    let done: KeyPath<DayRecord, Bool>
 
     var body: some View {
-        let m = month
-        VStack(spacing: 16) {
-            weight
-            burn
-            calories(m)
-            macros(m)
-            protein(m)
-            training
-            fibre(m)
-            sodium(m)
-            water(Array(m.suffix(14)))
-        }
-    }
-
-    private func panel<C: View>(_ title: String, _ note: String, @ViewBuilder _ chart: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(title)
-            chart()
-            Text(note).font(.caption).foregroundStyle(.secondary)
-        }
-        .card()
-    }
-
-    @AxisContentBuilder
-    private func weekAxis() -> some AxisContent {
-        AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-            AxisGridLine()
-            AxisValueLabel(format: .dateTime.day().month(.abbreviated))
-        }
-    }
-
-    // Weight, 90 days.
-    private var weight: some View {
-        let cutoff = Date().addingTimeInterval(-90 * 86_400)
-        let points = store.weightTrend.filter { $0.day >= cutoff }
-        return panel("Weight · 90 days", "Trend line and scale readings. Fight week and readings you left out don't count.") {
-            if points.count >= 2 { WeightChart(points: points, height: 260) } else { empty }
-        }
-    }
-
-    // What the check-ins found.
-    private var burn: some View {
-        let c = store.checkIns
-        let formula = store.profile.map { Energy.formulaBaseline($0) }
-        return panel("Your burn · check-ins", "Dots: what your log and weight said you burn outside training. Line: the number FEAST used after each check-in. Dashed: the formula.") {
-            if c.isEmpty {
-                Text("The first check-in comes after two weeks of logging.").font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                Chart {
-                    ForEach(c) { k in
-                        LineMark(x: .value("Date", k.date), y: .value("kcal", k.after))
-                            .foregroundStyle(Theme.accent)
-                            .lineStyle(StrokeStyle(lineWidth: 3))
-                        PointMark(x: .value("Date", k.date), y: .value("kcal", k.observed))
-                            .foregroundStyle(Color.orange)
-                    }
-                    if let formula {
-                        RuleMark(y: .value("Formula", formula))
-                            .foregroundStyle(Color.gray)
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    }
-                }
-                .chartYScale(domain: .automatic(includesZero: false))
-                .frame(height: 220)
+        let today = Calendar.current.startOfDay(for: Date())
+        let hits = Set(records.filter { $0[keyPath: done] }.map(\.day))
+        let days = (0..<30).reversed().compactMap { Calendar.current.date(byAdding: .day, value: -$0, to: today) }
+        let week = days.suffix(7).filter(hits.contains).count
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text("Last 30 days").font(.caption2).foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private func calories(_ m: [Day]) -> some View {
-        let targets = m.filter { $0.target != nil }
-        return panel("Calories · 30 days", "Bars: eaten. Line: the day's target.") {
-            Chart {
-                ForEach(m) { d in
-                    BarMark(x: .value("Day", d.day, unit: .day), y: .value("kcal", d.eaten.kcal))
-                        .foregroundStyle(Theme.accent)
-                }
-                ForEach(targets) { d in
-                    LineMark(x: .value("Day", d.day, unit: .day), y: .value("Target", d.target?.kcal ?? 0))
-                        .foregroundStyle(Color.white.opacity(0.8))
-                        .interpolationMethod(.stepCenter)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 10), spacing: 3) {
+                ForEach(days, id: \.self) { d in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(hits.contains(d) ? color : Color.primary.opacity(0.1))
+                        .aspectRatio(1, contentMode: .fit)
                 }
             }
-            .chartXAxis { weekAxis() }
-            .frame(height: 240)
-        }
-    }
-
-    private struct MacroBar: Identifiable {
-        let day: Date
-        let macro: String
-        let kcal: Double
-        var id: String { "\(day.timeIntervalSince1970)\(macro)" }
-    }
-
-    private func macros(_ m: [Day]) -> some View {
-        let bars: [MacroBar] = m.flatMap { d in
-            [MacroBar(day: d.day, macro: "Protein", kcal: d.eaten.protein * 4),
-             MacroBar(day: d.day, macro: "Carbs", kcal: d.eaten.carbs * 4),
-             MacroBar(day: d.day, macro: "Fat", kcal: d.eaten.fat * 9)]
-        }
-        return panel("Macros · 30 days", "Calories from each macro, per day.") {
-            Chart(bars) { b in
-                BarMark(x: .value("Day", b.day, unit: .day), y: .value("kcal", b.kcal))
-                    .foregroundStyle(by: .value("Macro", b.macro))
-            }
-            .chartForegroundStyleScale(["Protein": Color.red, "Carbs": Color.blue, "Fat": Color.yellow])
-            .chartXAxis { weekAxis() }
-            .frame(height: 240)
-        }
-    }
-
-    private func protein(_ m: [Day]) -> some View {
-        let targets = m.filter { $0.target != nil }
-        return panel("Protein · 30 days", "Bars: eaten. Line: the day's target.") {
-            Chart {
-                ForEach(m) { d in
-                    BarMark(x: .value("Day", d.day, unit: .day), y: .value("g", d.eaten.protein))
-                        .foregroundStyle(Color.red.opacity(0.8))
-                }
-                ForEach(targets) { d in
-                    LineMark(x: .value("Day", d.day, unit: .day), y: .value("Target", d.target?.protein ?? 0))
-                        .foregroundStyle(Color.white.opacity(0.8))
-                        .interpolationMethod(.stepCenter)
-                }
-            }
-            .chartXAxis { weekAxis() }
-            .frame(height: 220)
-        }
-    }
-
-    private struct TrainingBar: Identifiable {
-        let week: Date
-        let kind: String
-        let hours: Double
-        var id: String { "\(week.timeIntervalSince1970)\(kind)" }
-    }
-
-    private var trainingBars: [TrainingBar] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        var hours: [Date: [String: Double]] = [:]
-        for back in 0..<56 {
-            guard let day = cal.date(byAdding: .day, value: -back, to: today),
-                  let week = cal.dateInterval(of: .weekOfYear, for: day)?.start else { continue }
-            for s in store.training(on: day) {
-                hours[week, default: [:]][s.kind.name, default: 0] += s.minutes / 60
+            Divider()
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(week)/7").font(Theme.number(20))
+                Text("last 7 days").font(.caption).foregroundStyle(.secondary)
             }
         }
-        var out: [TrainingBar] = []
-        for (week, kinds) in hours {
-            for (kind, h) in kinds { out.append(TrainingBar(week: week, kind: kind, hours: h)) }
-        }
-        return out.sorted { ($0.week, $0.kind) < ($1.week, $1.kind) }
-    }
-
-    // Hours a week by kind, last 8 weeks.
-    private var training: some View {
-        let bars = trainingBars
-        return panel("Training · 8 weeks", "Hours a week. FIGHT and LIFT fill in what you actually did.") {
-            if bars.isEmpty { empty } else {
-                Chart(bars) { b in
-                    BarMark(x: .value("Week", b.week, unit: .weekOfYear), y: .value("Hours", b.hours))
-                        .foregroundStyle(by: .value("Kind", b.kind))
-                }
-                .frame(height: 220)
-            }
-        }
-    }
-
-    private func fibre(_ m: [Day]) -> some View {
-        let logged = m.filter(\.logged)
-        let targets = m.filter { $0.target != nil }
-        return panel("Fibre · 30 days", "Line: 14 g per 1,000 kcal of the day's target. Keep the meal before training low in fibre.") {
-            Chart {
-                ForEach(logged) { d in
-                    BarMark(x: .value("Day", d.day, unit: .day), y: .value("g", d.eaten.fiber ?? 0))
-                        .foregroundStyle(Color.green.opacity(0.8))
-                }
-                ForEach(targets) { d in
-                    LineMark(x: .value("Day", d.day, unit: .day), y: .value("Target", Targets.fibre(kcal: d.target?.kcal ?? 0)))
-                        .foregroundStyle(Color.white.opacity(0.8))
-                        .interpolationMethod(.stepCenter)
-                }
-            }
-            .chartXAxis { weekAxis() }
-            .frame(height: 200)
-        }
-    }
-
-    private func sodium(_ m: [Day]) -> some View {
-        let logged = m.filter(\.logged)
-        return panel("Sodium · 30 days", "Milligrams, from foods whose label lists it. Heavy sweaters need more on training days.") {
-            Chart(logged) { d in
-                BarMark(x: .value("Day", d.day, unit: .day), y: .value("mg", d.eaten.sodium ?? 0))
-                    .foregroundStyle(Color.purple.opacity(0.8))
-            }
-            .chartXAxis { weekAxis() }
-            .frame(height: 200)
-        }
-    }
-
-    private func water(_ m: [Day]) -> some View {
-        let targets = m.filter { $0.waterTarget != nil }
-        return panel("Water · 14 days", "Bars: drinks logged. Line: the day's target, more on training days.") {
-            Chart {
-                ForEach(m) { d in
-                    BarMark(x: .value("Day", d.day, unit: .day), y: .value("L", d.water / 1000))
-                        .foregroundStyle(Color.cyan)
-                }
-                ForEach(targets) { d in
-                    LineMark(x: .value("Day", d.day, unit: .day), y: .value("Target", (d.waterTarget ?? 0) / 1000))
-                        .foregroundStyle(Color.white.opacity(0.8))
-                        .interpolationMethod(.stepCenter)
-                }
-            }
-            .chartXAxis { AxisMarks(values: .stride(by: .day, count: 2)) { _ in AxisValueLabel(format: .dateTime.day()) } }
-            .frame(height: 200)
-        }
-    }
-
-    private var empty: some View {
-        Text("Not enough data yet.").font(.subheadline).foregroundStyle(.secondary)
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title) on \(hits.intersection(days).count) of the last 30 days, \(week) of the last 7")
     }
 }
 
-// MARK: - Weigh-ins
+/// The week's averages against target, opening the full breakdown.
+private struct NutritionCard: View {
+    let records: [DayRecord]
 
-/// Every recent reading, newest first, with a switch to leave one out of the trend (a water cut, a
-/// reading after a very salty day).
-private struct WeighInList: View {
-    @EnvironmentObject private var store: Store
+    var body: some View {
+        let week = Analysis.last(7, of: records.dropLast())
+        NavigationLink(value: ProgressRoute.nutrition) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Against your targets").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("7 days to yesterday").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                }
+                if Analysis.score(.kcal, week) == nil {
+                    Text("Fills in after your first full day of logging.").font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    ForEach([Nutrient.kcal, .protein, .carbs, .fat]) { n in
+                        if let s = Analysis.score(n, week) { TargetRow(nutrient: n, amount: s.average, target: s.target) }
+                    }
+                }
+            }
+            .card()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
 
-    private func inFightWeek(_ w: WeighIn) -> Bool {
-        var plain = w
-        plain.skip = nil
-        return WeightTrend.counted([plain], fightDate: store.profile?.fightDate).isEmpty
+/// "Protein 152 / 165 g" over a bar, with a tick where the target is.
+struct TargetRow: View {
+    let nutrient: Nutrient
+    let amount: Double
+    let target: Double?
+
+    private var metric: Metric { .nutrient(nutrient) }
+    private var ofTarget: String {
+        guard let target else { return " \(nutrient.unit)" }
+        return " / \(metric.text(target)) \(nutrient.unit)"
     }
 
     var body: some View {
-        let recent = Array(store.weighIns.sorted { $0.date > $1.date }.prefix(60))
-        VStack(alignment: .leading, spacing: 0) {
-            if recent.isEmpty {
-                Text("No weigh-ins yet.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
+        VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(nutrient.name).font(.subheadline)
+                Spacer()
+                HStack(spacing: 0) {
+                    Text(metric.text(amount)).font(.subheadline.weight(.bold).monospacedDigit())
+                    Text(ofTarget).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                if let target, target > 0 {
+                    Text("\(Int((amount / target * 100).rounded())) %")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(nutrient.isHit(amount, target: target) ? Theme.accent : Color.secondary)
+                        .frame(width: 48, alignment: .trailing)
+                }
             }
-            ForEach(recent) { w in
-                row(w, fightWeek: inFightWeek(w))
-                Divider()
+            if let target, target > 0 {
+                // The target sits at three quarters, so there's room to see how far over you are.
+                GeometryReader { g in
+                    let tick = g.size.width * 0.75
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.08)).frame(height: 6)
+                        Capsule().fill(metric.color).frame(width: min(g.size.width, tick * amount / target), height: 6)
+                        Rectangle().fill(Color.primary).frame(width: 2, height: 12).offset(x: tick - 1)
+                    }
+                    .frame(height: 12)
+                }
+                .frame(height: 12)
             }
-            Text("Switch off a reading taken during a water cut or after a very salty day, so it doesn't move your trend. Fight week is left out on its own.")
-                .font(.caption).foregroundStyle(.secondary).padding(.top, 8)
         }
-        .card()
-    }
-
-    private func row(_ w: WeighIn, fightWeek: Bool) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(format: "%.1f kg", w.kg)).font(.body.monospacedDigit())
-                    .strikethrough(w.skip == true || fightWeek)
-                Text(w.date.formatted(date: .abbreviated, time: .shortened) + " · " + w.source.label + (fightWeek ? " · fight week" : ""))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Toggle("Count this reading", isOn: Binding(get: { w.skip != true }, set: { store.setSkip(w, !$0) }))
-                .labelsHidden()
-                .tint(Theme.accent)
-                .disabled(fightWeek)
-        }
-        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
     }
 }

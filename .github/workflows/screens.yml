@@ -1,0 +1,52 @@
+# Screenshots of the main screens on a simulator, with made-up data (Sources/App/Demo.swift).
+name: Screens
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screens:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+
+      - name: Build for the simulator
+        run: |
+          xcodebuild -project FEAST.xcodeproj -scheme FEAST -configuration Debug -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath build-sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO > build.log 2>&1 \
+            || (grep -A6 "error:" build.log | head -200; exit 1)
+
+      - name: Take screenshots
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/FEAST.app
+          mkdir screens
+          shot() {
+            name=$1; shift
+            xcrun simctl launch --terminate-running-process "$UDID" com.shon.feast -demo YES "$@" > /dev/null
+            sleep 7
+            xcrun simctl io "$UDID" screenshot "screens/$name.png" > /dev/null 2>&1
+          }
+          shot warmup -screen today
+          shot today -screen today
+          for s in progress weight burn calories carbs training nutrition plate; do
+            shot "$s-1" -screen $s
+            shot "$s-2" -screen $s -scroll bottom
+          done
+          shot new-user -screen progress -days 3
+          shot new-user-burn -screen burn -days 3
+          rm screens/warmup.png
+          ls -la screens
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: screens

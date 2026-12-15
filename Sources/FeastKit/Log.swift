@@ -8,6 +8,13 @@ enum FoodLog {
 
     static func totals(_ entries: [Entry]) -> Nutrients { Nutrients.sum(entries.map(\.nutrients)) }
 
+    /// Calories per day (keyed by start of day) for the whole log, in one pass.
+    static func kcalByDay(_ entries: [Entry], calendar: Calendar = .current) -> [Date: Double] {
+        var out: [Date: Double] = [:]
+        for e in entries { out[calendar.startOfDay(for: e.date), default: 0] += e.nutrients.kcal }
+        return out
+    }
+
     /// Entries by hour of the day (0–23).
     static func byHour(_ entries: [Entry], calendar: Calendar = .current) -> [Int: [Entry]] {
         Dictionary(grouping: entries) { calendar.component(.hour, from: $0.date) }

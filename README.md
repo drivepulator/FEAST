@@ -22,7 +22,7 @@ No account. No subscription. No server of its own.
 | How do I log a snack only sold in Israel? | Scan the barcode. Open Food Facts has most Israeli products; if it doesn't, take a photo of the nutrition label and FEAST reads it (Hebrew or English). Next time the barcode is instant |
 | What's in this plate? | Photograph it and say what it is ("schnitzel fried in oil, 200 g rice"). FEAST lists every ingredient, frying oil included; you correct the weights and log. Needs your own free Gemini key |
 | Can I search in Hebrew? | Yes. "קוטג" finds cottage cheese, with or without niqqud and final letters |
-| Am I on track? | A smoothed weight trend, calories against target and protein days hit. Big charts (90-day weight, macros, training hours, fibre, sodium, water) are under **More charts** on Progress |
+| Am I on track? | Progress opens with what stands out, then a card per number: weight trend, your burn with its likely range, calories, training, macros, water and habits. Tap one for a week to everything, how it changed, training days against rest days, which foods it came from, and where your weight lands on fight day |
 | Is the formula right for me? | After two weeks of logging, FEAST checks in once a week: from what you ate and how your weight moved it learns what you really burn outside training, and offers to update your targets. Weigh-ins during a water cut and fight week are left out; for women it can use a whole cycle |
 | What's next, without opening the app? | The **Next meal** widget on the home and lock screen |
 

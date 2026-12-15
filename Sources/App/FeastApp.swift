@@ -2,17 +2,29 @@ import SwiftUI
 
 @main
 struct FeastApp: App {
+    #if DEBUG
+    @StateObject private var store = Demo.store() ?? Store()
+    #else
     @StateObject private var store = Store()
+    #endif
     @StateObject private var health = Health.shared
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            root
                 .environmentObject(store)
                 .environmentObject(health)
                 .tint(Theme.accent)
                 .preferredColorScheme(.dark)
         }
+    }
+
+    @ViewBuilder private var root: some View {
+        #if DEBUG
+        if Demo.showsPlate { Demo.PlateScreen() } else { RootView() }
+        #else
+        RootView()
+        #endif
     }
 }
 
@@ -20,7 +32,7 @@ struct FeastApp: App {
 @MainActor
 final class AppNav: ObservableObject {
     enum Tab { case today, progress }
-    @Published var tab: Tab = .today
+    @Published var tab: Tab = Demo.tab
     @Published var showingYou = false
     /// The log sheet, opened by + (at now) or by tapping an hour on the timeline.
     @Published var logAt: LogTime?
