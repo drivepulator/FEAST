@@ -5,7 +5,7 @@ extension MealScanError {
     /// What went wrong, in plain words.
     var message: String {
         switch self {
-        case .badKey: return "Google didn't accept your key. Check it in You › Photo meals."
+        case .badKey: return "Google didn't accept your key."
         case .dailyLimit: return "Today's free Gemini limit is used up. It resets at midnight Pacific time."
         case .busy: return "Gemini is busy right now. Try again in a moment."
         case .offline: return "No internet connection."
@@ -45,7 +45,7 @@ struct PhotoMealView: View {
     @State private var picking: Source?
     @State private var opened = false
     @State private var work: Task<Void, Never>?
-    @State private var problem: String?
+    @State private var problem: MealScanError?
     @State private var plate = Plate()
     /// Taking another photo for a plate that already has food on it.
     @State private var addingMore = false
@@ -62,7 +62,8 @@ struct PhotoMealView: View {
                 PhotoMealSetupView(onPhone: onPhone, done: {
                     ready = true
                     opened = true
-                    picking = .camera
+                    // Back from changing a rejected key: the photo is still here.
+                    if image == nil { picking = .camera }
                 })
             } else if showsPlate {
                 PlateView(plate: $plate, at: at, addPhoto: {
@@ -157,7 +158,8 @@ struct PhotoMealView: View {
             }
             if let problem {
                 Section {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Label(problem.message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    if problem == .badKey { Button("Change the key") { self.problem = nil; ready = false } }
                     if plate.isEmpty { Button("Use the on-phone version") { onPhone() } }
                 }
             }
@@ -185,7 +187,7 @@ struct PhotoMealView: View {
             } catch {
                 // Cancelled by you: nothing to say. `work` may already belong to a newer try.
                 if Task.isCancelled || error is CancellationError { return }
-                problem = (error as? MealScanError ?? .unreadable).message
+                problem = error as? MealScanError ?? .unreadable
                 Feedback.play(.warning)
             }
             work = nil

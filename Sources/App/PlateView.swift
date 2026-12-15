@@ -144,7 +144,7 @@ struct PlateView: View {
             Button { sheet = .swap(i) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(i.name).font(.subheadline.weight(.semibold))
-                    if i.isEstimate || i.isCookingFat {
+                    if i.isEstimate || (i.isCookingFat && !i.fatEdited) {
                         Text("Estimate").font(.caption.weight(.semibold)).foregroundStyle(.orange)
                     } else if i.food.name != i.name {
                         Text(i.food.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
