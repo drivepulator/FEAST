@@ -20,7 +20,9 @@ struct MetricView: View {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         let first = data.points(metric).first?.day ?? today
-        let start = span.days.flatMap { cal.date(byAdding: .day, value: metric == .training ? 1 - $0 : -$0, to: today) } ?? min(first, today)
+        let asked = span.days.flatMap { cal.date(byAdding: .day, value: metric == .training ? 1 - $0 : -$0, to: today) } ?? first
+        // No empty months before your first day, but always at least a week.
+        let start = max(asked, min(first, cal.date(byAdding: .day, value: -6, to: today) ?? today))
         return start...(cal.date(byAdding: .day, value: 1, to: today) ?? today)
     }
 
@@ -53,9 +55,10 @@ struct MetricView: View {
         .onChange(of: chosenBin) { _, _ in touched = nil }
     }
 
-    /// Weeks and months start before the range does; make room so the first bar isn't cut.
+    /// The first and last week or month reach outside the range; make room so their bars aren't cut.
     private func chartRange(_ p: [ChartPoint], _ r: ClosedRange<Date>) -> ClosedRange<Date> {
-        min(p.first?.day ?? r.lowerBound, r.lowerBound)...r.upperBound
+        let end = p.last.flatMap { Calendar.current.dateInterval(of: bin.component, for: $0.day)?.end } ?? r.upperBound
+        return min(p.first?.day ?? r.lowerBound, r.lowerBound)...max(end, r.upperBound)
     }
 
     // MARK: Header
