@@ -216,9 +216,11 @@ private struct MetricCard: View {
         return Calendar.current.date(byAdding: .day, value: -n, to: today) ?? today
     }
 
-    /// Lines show a month, because a week of a smoothed line is nearly flat. Bars show the last 7 days.
+    /// Lines show a month, because a week of a smoothed line is nearly flat. Food and water show the same
+    /// seven full days as the averages above them, and today in a paler bar.
+    private var days: Int { metric.isLine ? 30 : metric == .training ? 6 : 7 }
     private var points: [ChartPoint] {
-        let start = daysBack(metric.isLine ? 30 : 6)
+        let start = daysBack(days)
         return data.points(metric).filter { $0.day >= start }
     }
 
@@ -231,7 +233,7 @@ private struct MetricCard: View {
     }
 
     private var caption: String {
-        metric.isLine ? "Last 30 days" : metric == .training ? "Last 7 days, total" : "Last 7 days, average"
+        metric.isLine ? "Last 30 days" : metric == .training ? "Last 7 days, total" : "7-day average"
     }
 
     var body: some View {
@@ -282,7 +284,7 @@ private struct MetricCard: View {
                     .foregroundStyle(metric.color.opacity(q.partial ? 0.4 : 1))
                     .cornerRadius(3)
             }
-            .chartXScale(domain: daysBack(6)...daysBack(-1))
+            .chartXScale(domain: daysBack(days)...daysBack(-1))
             .chartXAxis(.hidden).chartYAxis(.hidden)
         }
     }

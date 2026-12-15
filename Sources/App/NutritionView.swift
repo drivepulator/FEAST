@@ -63,7 +63,14 @@ struct NutritionView: View {
         VStack(alignment: .leading, spacing: 16) {
             SectionTitle(title)
             ForEach(list) { n in
-                if let v = numbers(n) {
+                if let v = numbers(n), v.amount == 0, [.fiber, .sugar, .sodium].contains(n) {
+                    HStack {
+                        Text(n.name)
+                        Spacer()
+                        Text("No food here lists it").foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                } else if let v = numbers(n) {
                     Button {
                         withAnimation(.snappy) { open = open == n ? nil : n }
                     } label: {

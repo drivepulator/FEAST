@@ -7,19 +7,20 @@ struct MetricView: View {
     let data: ProgressData
 
     @EnvironmentObject private var store: Store
-    @State private var span: Span = .month
+    @State private var span: Span = Demo.span
     /// Nil follows the range.
     @State private var chosenBin: Bin?
-    @State private var touched: Date?
+    @State private var touched: Date? = Demo.touched
 
     private var bin: Bin { chosenBin ?? .usual(span) }
 
-    /// The first day in the range, to the end of today.
+    /// The range to the end of today. Today isn't over, so a week is seven full days before it (training,
+    /// which is planned, counts today).
     private var range: ClosedRange<Date> {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         let first = data.points(metric).first?.day ?? today
-        let start = span.days.flatMap { cal.date(byAdding: .day, value: -($0 - 1), to: today) } ?? min(first, today)
+        let start = span.days.flatMap { cal.date(byAdding: .day, value: metric == .training ? 1 - $0 : -$0, to: today) } ?? min(first, today)
         return start...(cal.date(byAdding: .day, value: 1, to: today) ?? today)
     }
 
@@ -142,7 +143,7 @@ struct MetricView: View {
     private var note: String {
         switch metric {
         case .weight:
-            return "Line: your trend, with water and food in the gut smoothed out. Dots: the scale. Touch the chart to read a day."
+            return "Line: your trend, with water and food in the gut smoothed out. Dots: the scale. While you lose or gain, the line runs about a week behind the dots. Touch the chart to read a day."
         case .burn:
             return "Everything you burn in a day, training included, worked out from three weeks of food and weight. It's 95 % likely to be inside the band, as long as everything you ate was logged."
         case .training:
@@ -230,21 +231,25 @@ struct MetricView: View {
 
     // Weight
 
+    private func aWeek(_ kg: Double) -> String {
+        String(format: "%+.2f kg a week", kg).replacingOccurrences(of: "-", with: "−")
+    }
+
     private func plan(_ p: Profile) -> some View {
         let pace = Analysis.perWeek(data.trend)
         let now = data.trend.last?.trend
         return VStack(alignment: .leading, spacing: 12) {
             SectionTitle("Pace")
-            row("Last two weeks", pace.map { String(format: "%+.2f kg a week", $0) } ?? "Needs 8 days")
+            row("Last two weeks", pace.map(aWeek) ?? "Needs 8 days")
             if p.goal != .maintain, let now {
-                row("Your plan", String(format: "%+.2f kg a week", (p.goal == .cut ? -1 : 1) * p.weeklyRate * now))
+                row("Your plan", aWeek((p.goal == .cut ? -1 : 1) * p.weeklyRate * now))
             }
             if let fight = p.fightDate, let end = Analysis.onFightDay(data.trend, fight: fight, now: Date()) {
                 row("On fight day, \(fight.formatted(.dateTime.day().month(.abbreviated)))", String(format: "%.1f kg", end))
                 if let want = p.weighInTarget, want > 0 {
                     row("Weigh-in target", String(format: "%.1f kg", want), tint: end - want > 0.3 ? .orange : Theme.accent)
                 }
-                Text("If the last two weeks' pace holds, before any water cut.").font(.caption).foregroundStyle(.secondary)
+                Text("If the last two weeks' pace holds, before any water cut. The trend's delay is taken out.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .card()
@@ -258,13 +263,13 @@ struct MetricView: View {
         return VStack(alignment: .leading, spacing: 12) {
             SectionTitle("How it adds up")
             if let e = estimate {
-                row("You ate, on average", "\(Int(e.intake)) kcal")
+                row("You ate, on average", metric.text(e.intake) + " kcal")
                 row(e.weeklyChange <= 0 ? "From weight you lost" : "Stored as weight you gained",
                     metric.text(e.observedBurn - e.intake, signed: true) + " kcal")
                 Divider()
-                row("So you burned", "\(Int(e.observedBurn)) ± \(Int(e.margin)) kcal")
-                row("Of that, training", "\(Int(e.training)) kcal")
-                row("Outside training", "\(Int(e.observedBaseline)) kcal")
+                row("So you burned", "\(metric.text(e.observedBurn)) ± \(metric.text(e.margin)) kcal")
+                row("Of that, training", metric.text(e.training) + " kcal")
+                row("Outside training", metric.text(e.observedBaseline) + " kcal")
             } else {
                 ProgressView(value: Double(logged), total: Double(Adaptive.minLoggedDays)).tint(metric.color)
                 Text("\(logged) of \(Adaptive.minLoggedDays) full days logged. Weigh in a few times a week too.")
@@ -272,7 +277,7 @@ struct MetricView: View {
             }
             if let p = store.profile {
                 Divider()
-                row("Your targets use", "\(Int(Energy.baseline(p))) kcal")
+                row("Your targets use", metric.text(Energy.baseline(p)) + " kcal")
                 Text(p.learnedBaseline == nil
                      ? "Outside training, from the formula. The weekly check-in on Today replaces it with your own number."
                      : "Outside training, learned at your check-ins. The formula said \(Int(Energy.formulaBaseline(p))).")
@@ -289,7 +294,7 @@ struct MetricView: View {
                 SectionTitle("Check-ins")
                 ForEach(list) { c in
                     row(c.date.formatted(.dateTime.day().month(.abbreviated)),
-                        c.after == c.before ? "Stayed at \(Int(c.after))" : "\(Int(c.before)) → \(Int(c.after)) kcal")
+                        c.after == c.before ? "Stayed at \(metric.text(c.after))" : "\(metric.text(c.before)) → \(metric.text(c.after)) kcal")
                 }
                 Text("The number your targets use, outside training.").font(.caption).foregroundStyle(.secondary)
             }
@@ -304,7 +309,7 @@ struct MetricView: View {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle("In this range")
                 if s.target != nil { row(n.isMinimum ? "Days you reached it" : "Days within 10 %", "\(s.hit) of \(s.days)") }
-                if let days = span.days, let before = Analysis.score(n, Analysis.last(days, of: data.records, back: 1)), before.days >= 3 {
+                if let days = span.days, let before = Analysis.score(n, Analysis.last(days, of: data.records.dropLast(), back: 1)), before.days >= 3 {
                     row("Against the \(days) days before", "\(metric.text(s.average - before.average, signed: true)) \(n.unit)")
                 }
                 if let split = Analysis.split(n, records) {
@@ -390,9 +395,12 @@ struct MetricChart: View {
             .chartXScale(domain: range)
             .chartXSelection(value: $touched)
             .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                AxisMarks(values: .automatic(desiredCount: 5)) { v in
                     AxisGridLine()
-                    AxisValueLabel(format: dateFormat)
+                    // A label too close to the edge would be cut off.
+                    if let d = v.as(Date.self), range.upperBound.timeIntervalSince(d) > length * 86_400 * 0.12 {
+                        AxisValueLabel(format: dateFormat)
+                    }
                 }
             }
             .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) }

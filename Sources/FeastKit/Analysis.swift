@@ -277,7 +277,8 @@ enum Analysis {
             out[key] = c
         }
         guard total > 0 else { return [] }
-        return out.values.sorted { $0.amount != $1.amount ? $0.amount > $1.amount : $0.name < $1.name }.prefix(limit).map {
+        // Under half a percent rounds to 0 %: not worth a row.
+        return out.values.filter { $0.amount / total >= 0.005 }.sorted { $0.amount != $1.amount ? $0.amount > $1.amount : $0.name < $1.name }.prefix(limit).map {
             var c = $0
             c.share = c.amount / total
             return c
@@ -294,12 +295,16 @@ enum Analysis {
         return days >= 7 ? (last.trend - back.trend) / days * 7 : nil
     }
 
-    /// Where the trend lands on fight day if it keeps its pace. Nil with no fight in the next 16 weeks.
+    /// Where your weight lands on fight day if the trend keeps its pace. Nil with no fight in the next 16 weeks.
+    /// While weight moves steadily an exponential average runs (1 − α) / α days behind it (9 here, less in
+    /// its first weeks), so that much is added: without it a cut looks half a kilo worse than it is.
     static func onFightDay(_ points: [WeightTrend.Point], fight: Date?, now: Date) -> Double? {
         guard let fight, let last = points.last, let pace = perWeek(points) else { return nil }
         let weeks = fight.timeIntervalSince(last.day) / (7 * 86_400)
         guard fight > now, weeks <= 16 else { return nil }
-        return last.trend + pace * weeks
+        let a = WeightTrend.alpha
+        let behind = (1 - a) / a * (1 - pow(1 - a, Double(points.count - 1)))
+        return last.trend + pace * (weeks + behind / 7)
     }
 
     // MARK: Findings
@@ -338,7 +343,7 @@ enum Analysis {
                 : abs(rate) > abs(want) ? "\(p.goal == .cut ? "Losing" : "Gaining") faster than planned"
                 : "\(p.goal == .cut ? "Losing" : "Gaining") slower than planned"
             out.append(Finding(topic: .weight, title: title,
-                               detail: String(format: "%+.2f kg a week over the last two weeks. The plan is %+.2f.", pace, want * kg), good: onPlan))
+                               detail: String(format: "%+.2f kg a week over the last two weeks. The plan is %+.2f.", pace, want * kg).replacingOccurrences(of: "-", with: "−"), good: onPlan))
         }
         let hard = counted.filter { $0.load != .rest && $0.load != .light }
         if hard.count >= 4, let s = score(.carbs, hard), let want = s.target, want > 0, s.average < 0.85 * want {
@@ -355,7 +360,7 @@ enum Analysis {
         let weekend = counted.filter { calendar.isDateInWeekend($0.day) }, week = counted.filter { !calendar.isDateInWeekend($0.day) }
         if weekend.count >= 4, week.count >= 8, let a = over(weekend), let b = over(week), a - b > 250, a > 150 {
             out.append(Finding(topic: .weekend, title: "Weekends run high",
-                               detail: "\(Int(a.rounded())) kcal over target on average; \(b >= 0 ? "\(Int(b.rounded())) over" : "\(Int(-b.rounded())) under") on weekdays.", good: false))
+                               detail: "\(Int(a.rounded()).formatted()) kcal over target on average; \(Int(abs(b).rounded()).formatted()) \(b >= 0 ? "over" : "under") on weekdays.", good: false))
         }
         let done = two.dropLast()
         let loggedDays = done.filter(\.logged).count

@@ -157,9 +157,13 @@ final class AnalysisTests: XCTestCase {
         var f = p
         f.weighInTarget = 78
         f.fightDate = at(0, day: 30).addingTimeInterval(28 * 86_400)
-        let end = try XCTUnwrap(Analysis.onFightDay(trend(perDay: -0.05), fight: f.fightDate, now: now))
-        XCTAssertEqual(end, 78.6, accuracy: 0.001)
-        let finding = try XCTUnwrap(Analysis.findings(records: [], trend: trend(perDay: -0.05), profile: f, now: now, calendar: utc).first)
+        // Losing exactly 0.05 kg a day to 80 kg on the 30th: 28 days later it's 78.6, though the trend itself lags.
+        let scale = (0...60).map { WeighIn(date: at(7, day: 30).addingTimeInterval(Double($0 - 60) * 86_400), kg: 83 - 0.05 * Double($0), source: .manual) }
+        let line = WeightTrend.daily(scale, calendar: utc)
+        XCTAssertEqual(try XCTUnwrap(line.last).trend, 80.45, accuracy: 0.02)
+        let end = try XCTUnwrap(Analysis.onFightDay(line, fight: f.fightDate, now: now))
+        XCTAssertEqual(end, 78.6, accuracy: 0.03)
+        let finding = try XCTUnwrap(Analysis.findings(records: [], trend: line, profile: f, now: now, calendar: utc).first)
         XCTAssertEqual(finding.topic, .fight)
         XCTAssertFalse(finding.good)
         XCTAssertNil(Analysis.onFightDay(trend(perDay: -0.05), fight: at(0, day: 5), now: now))

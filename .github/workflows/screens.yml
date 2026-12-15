@@ -37,10 +37,16 @@ jobs:
           }
           shot warmup -screen today
           shot today -screen today
-          for s in progress weight burn calories carbs training nutrition plate; do
+          for s in progress weight burn calories nutrition; do
             shot "$s-1" -screen $s
             shot "$s-2" -screen $s -scroll bottom
           done
+          shot plate -screen plate
+          shot training -screen training
+          shot weight-touch -screen weight -touch YES
+          shot burn-3m-touch -screen burn -span 3M -touch YES
+          shot calories-6m -screen calories -span 6M
+          shot carbs-1w -screen carbs -span 1W
           shot new-user -screen progress -days 3
           shot new-user-burn -screen burn -days 3
           rm screens/warmup.png

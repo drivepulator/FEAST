@@ -11,6 +11,9 @@ enum Demo {
     static let openNutrient: Nutrient? = screen == "nutrition" ? .protein : nil
     static let tab: AppNav.Tab = screen == nil || screen == "today" ? .today : .progress
     static let showsPlate = screen == "plate"
+    static let span = Span(rawValue: args.string(forKey: "span") ?? "") ?? .month
+    /// As if a finger were on the chart ten days ago.
+    static let touched: Date? = isOn && args.bool(forKey: "touch") ? Date().addingTimeInterval(-10 * 86_400) : nil
 
     static var route: [ProgressRoute] {
         switch screen {
@@ -56,7 +59,7 @@ enum Demo {
         p.schedule = [WeeklySession(weekday: 1, hour: 19), WeeklySession(weekday: 2, hour: 18, kind: .gym),
                       WeeklySession(weekday: 3, hour: 19), WeeklySession(weekday: 5, hour: 18, kind: .sparring, intensity: .hard),
                       WeeklySession(weekday: 6, hour: 9, minutes: 45, kind: .cardio)]
-        if days > 30 { p.learnedBaseline = 2240 }
+        if days > 30 { p.learnedBaseline = 2360 }
         write(p, "profile.json")
 
         func food(_ name: String) -> Food { BuiltinFoods.all.first { $0.name.lowercased().contains(name) } ?? BuiltinFoods.all[0] }
@@ -71,11 +74,11 @@ enum Demo {
             if back == 0 || back % 17 != 5 {
                 at(7.5, oats, 80); at(7.5, yogurt, 200); at(7.6, banana, 120)
                 if back > 0 {
-                    at(13, chicken, 210); at(13, rice, 260); at(13, oil, 12)
+                    at(13, chicken, 150); at(13, rice, 300); at(13, oil, 12)
                     at(16.5, bread, 80); at(16.5, egg, 110)
-                    if back % 3 == 0 { at(21, salmon, 190) } else { at(21, chicken, 190) }
+                    if back % 3 == 0 { at(21, salmon, 190) } else { at(21, chicken, 120) }
                     at(21, potato, 330); at(21, oil, 10)
-                    if cal.isDateInWeekend(d) { at(22, yogurt, 250); at(22, bread, 170); at(22, oil, 24) }
+                    if cal.isDateInWeekend(d) { at(22, bread, 150); at(22, oil, 14) }
                 }
             }
             if back % 5 != 3 {
@@ -86,9 +89,9 @@ enum Demo {
         write(weighIns, "weighins.json")
         write((0..<min(days, 30)).flatMap { b in (0..<4).map { WaterEntry(date: day(b).addingTimeInterval(Double(8 + $0 * 3) * 3600), ml: 500 + 150 * noise()) } }, "water.json")
         if days > 30 {
-            write([CheckIn(date: day(24), observed: 2330, before: 2105, after: 2217, accepted: true, loggedDays: 20, windowDays: 21, weeklyChange: -0.42),
-                   CheckIn(date: day(17), observed: 2290, before: 2217, after: 2217, accepted: false, loggedDays: 20, windowDays: 21, weeklyChange: -0.4),
-                   CheckIn(date: day(3), observed: 2263, before: 2217, after: 2240, accepted: true, loggedDays: 20, windowDays: 21, weeklyChange: -0.41)], "checkins.json")
+            write([CheckIn(date: day(24), observed: 2420, before: 2180, after: 2300, accepted: true, loggedDays: 20, windowDays: 21, weeklyChange: -0.42),
+                   CheckIn(date: day(17), observed: 2350, before: 2300, after: 2300, accepted: false, loggedDays: 20, windowDays: 21, weeklyChange: -0.4),
+                   CheckIn(date: day(3), observed: 2420, before: 2300, after: 2360, accepted: true, loggedDays: 20, windowDays: 21, weeklyChange: -0.41)], "checkins.json")
         }
         return Store(directory: dir)
     }
@@ -118,6 +121,8 @@ enum Demo {
     #else
     static let anchor: UnitPoint? = nil
     static let openNutrient: Nutrient? = nil
+    static let span: Span = .month
+    static let touched: Date? = nil
     static let tab: AppNav.Tab = .today
     static let route: [ProgressRoute] = []
     #endif

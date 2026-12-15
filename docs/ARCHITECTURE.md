@@ -126,7 +126,7 @@ The formula is a starting point. Once a week (first after two weeks) Today shows
 - Averages use only days that are over, have food logged and aren't marked as missing something. Today is drawn paler and left out.
 - Hitting a target: within 10 % of it; for protein and fibre, at least 90 % of it.
 - The burn's range is 95 %: Student's t × the standard error of the fitted weight slope (times the energy in a kg), combined with the standard error of mean intake over the days that weren't logged. Food logged wrongly isn't in it, and the screen says so.
-- Fight day: the trend's pace over 14 days carried on in a straight line, only when the fight is within 16 weeks.
+- Fight day: the trend's pace over 14 days carried on in a straight line, with the average's own delay ((1 − α) / α = 9 days) taken out, only when the fight is within 16 weeks.
 - Findings look at the last 28 days and each needs a minimum of data (for example 4 hard training days before it says carbs are low), so a new log says nothing.
 
 **Also each day**
