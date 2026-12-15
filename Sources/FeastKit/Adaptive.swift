@@ -178,9 +178,13 @@ enum Adaptive {
         let xs = w.map { $0.date.timeIntervalSince(first) / 86_400 }, ys = w.map(\.kg)
         let mx = xs.reduce(0, +) / Double(xs.count), my = ys.reduce(0, +) / Double(ys.count)
         let sxx = xs.map { ($0 - mx) * ($0 - mx) }.reduce(0, +)
-        let left = zip(xs, ys).map { x, y in let r = y - my - slope * (x - mx); return r * r }.reduce(0, +)
+        var left = 0.0
+        for (x, y) in zip(xs, ys) {
+            let miss = y - my - slope * (x - mx)
+            left += miss * miss
+        }
         let free = w.count - 2
-        let weight = sxx > 0 ? (left / Double(free) / sxx).squareRoot() * kcalPerKg : 0
+        let weight: Double = sxx > 0 ? (left / Double(free) / sxx).squareRoot() * kcalPerKg : 0
 
         var food = 0.0
         if logged.count > 1, logged.count < days {
@@ -189,7 +193,7 @@ enum Adaptive {
             food = (variance / Double(logged.count) * (1 - Double(logged.count) / Double(days))).squareRoot()
         }
         // Student's t for 95 %, by degrees of freedom: few weigh-ins mean a much wider range.
-        let t = [12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23]
+        let t: [Double] = [12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23]
         return (free <= t.count ? t[free - 1] : 2.1) * (weight * weight + food * food).squareRoot()
     }
 
