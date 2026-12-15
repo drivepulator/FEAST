@@ -1,3 +1,4 @@
 *.bin binary
 *.mlmodel binary
 *.png binary
+*.tsv text eol=lf

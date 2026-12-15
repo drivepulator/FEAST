@@ -23,7 +23,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Sources/App
-        excludes: ["FoodModel/**"]
+        excludes: ["FoodModel/**", "Foods/**"]
       - path: Sources/Shared
       - path: Sources/FeastKit
       # The food photo model from ml/build.py. The .mlpackage is one item that Xcode compiles to FoodCLIP.mlmodelc.
@@ -33,6 +33,9 @@ targets:
       - path: Sources/App/FoodModel/food-vocab.json
         buildPhase: resources
       - path: Sources/App/FoodModel/food-vocab.bin
+        buildPhase: resources
+      # The USDA food table from ml/usda.py.
+      - path: Sources/App/Foods/usda.tsv
         buildPhase: resources
     settings:
       base:
@@ -76,6 +79,9 @@ targets:
       - path: Sources/App/FoodModel/food-vocab.json
         buildPhase: resources
       - path: Sources/App/FoodModel/food-vocab.bin
+        buildPhase: resources
+      # The USDA food table from ml/usda.py.
+      - path: Sources/App/Foods/usda.tsv
         buildPhase: resources
     settings:
       base:

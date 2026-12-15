@@ -31,11 +31,12 @@ enum FoodLog {
     }
 
     /// Recent foods, newest first, each once, with the amount you last had.
+    /// Parts of a photographed meal are left out (no "frying oil"); the whole meal is offered instead.
     static func recent(_ entries: [Entry], limit: Int = 20) -> [(foodID: UUID, grams: Double)] {
         var seen = Set<UUID>()
         var out: [(UUID, Double)] = []
         for e in entries.sorted(by: { $0.date > $1.date }) {
-            guard let id = e.foodID, !seen.contains(id) else { continue }
+            guard e.mealID == nil, let id = e.foodID, !seen.contains(id) else { continue }
             seen.insert(id)
             out.append((id, e.grams))
             if out.count == limit { break }
@@ -70,7 +71,7 @@ enum FoodLog {
         var days: [UUID: Set<Date>] = [:]
         var last: [UUID: (Date, Double)] = [:]
         for e in entries where e.date < today && e.date > today.addingTimeInterval(-42 * 86_400) {
-            guard let id = e.foodID, abs(minute(e.date) - target) <= 90 else { continue }
+            guard e.mealID == nil, let id = e.foodID, abs(minute(e.date) - target) <= 90 else { continue }
             days[id, default: []].insert(calendar.startOfDay(for: e.date))
             if (last[id]?.0 ?? .distantPast) < e.date { last[id] = (e.date, e.grams) }
         }
@@ -93,12 +94,38 @@ enum FoodLog {
         return out
     }
 
+    /// What the timeline shows as one row: a photographed meal's parts together, anything else alone.
+    struct Group: Identifiable {
+        var id: UUID
+        var name: String?
+        var entries: [Entry]
+    }
+
+    static func groups(_ entries: [Entry]) -> [Group] {
+        var out: [Group] = []
+        for e in entries {
+            if let m = e.mealID, let i = out.firstIndex(where: { $0.id == m }) {
+                out[i].entries.append(e)
+            } else {
+                out.append(Group(id: e.mealID ?? e.id, name: e.mealID == nil ? nil : e.mealName ?? "Meal", entries: [e]))
+            }
+        }
+        return out
+    }
+
     /// Fresh copies of `items` starting at `date`, keeping the gaps between them.
     static func copy(_ items: [Entry], to date: Date) -> [Entry] {
         guard let first = items.map(\.date).min() else { return [] }
+        // A copied photo meal is a meal of its own, so deleting one leaves the other.
+        var meals: [UUID: UUID] = [:]
         return items.map { e in
             var c = e
             c.id = UUID()
+            if let m = e.mealID {
+                let new = meals[m] ?? UUID()
+                meals[m] = new
+                c.mealID = new
+            }
             c.date = date.addingTimeInterval(e.date.timeIntervalSince(first))
             return c
         }

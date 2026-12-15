@@ -20,6 +20,10 @@ struct Food: Codable, Hashable, Identifiable {
         case label
         /// Typed in by you.
         case manual
+        /// The USDA table in the app (`UsdaTable`).
+        case usda
+        /// Worked out from a photo, when no food in the table fits. Never saved to your foods.
+        case estimate
 
         var label: String {
             switch self {
@@ -27,6 +31,8 @@ struct Food: Codable, Hashable, Identifiable {
             case .openFoodFacts: return "Open Food Facts"
             case .label: return "Your label photo"
             case .manual: return "Added by you"
+            case .usda: return "USDA FoodData Central"
+            case .estimate: return "Estimate"
             }
         }
     }
@@ -76,6 +82,10 @@ struct Entry: Codable, Hashable, Identifiable {
     var name: String
     var grams: Double
     var nutrients: Nutrients
+    /// Set on the parts of a meal logged from a photo: they share an id and show as one meal.
+    /// Optional, so older logs still load.
+    var mealID: UUID?
+    var mealName: String?
 
     init(id: UUID = UUID(), date: Date, food: Food, grams: Double) {
         self.id = id
@@ -94,6 +104,15 @@ struct Entry: Codable, Hashable, Identifiable {
         self.name = name
         grams = 0
         self.nutrients = nutrients
+    }
+
+    /// The same thing in another amount, when its food isn't saved (an estimate from a photo).
+    func scaled(toGrams g: Double) -> Entry {
+        guard grams > 0, g > 0 else { return self }
+        var e = self
+        e.nutrients = nutrients.scaled(toGrams: g / grams * 100)
+        e.grams = g
+        return e
     }
 }
 
