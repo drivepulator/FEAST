@@ -10,6 +10,8 @@ struct TodayView: View {
     @State private var showWeek = false
     @State private var naming: [Entry]?
     @State private var mealName = ""
+    /// Photographed meals opened to show their parts.
+    @State private var openMeals: Set<UUID> = []
 
     var body: some View {
         NavigationStack {
@@ -204,7 +206,9 @@ struct TodayView: View {
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(Theme.accent.opacity(s.done ? 0.9 : 0.45), in: RoundedRectangle(cornerRadius: 8))
                         }
-                        ForEach(items) { e in entryRow(e) }
+                        ForEach(FoodLog.groups(items)) { g in
+                            if g.name != nil { mealRow(g) } else { ForEach(g.entries) { e in entryRow(e) } }
+                        }
                         ForEach(planned) { m in plannedRow(m, now) }
                         if items.isEmpty && training.isEmpty && planned.isEmpty {
                             Button { nav.logAt = LogTime(date: at(hour: h, on: now)) } label: {
@@ -310,6 +314,42 @@ struct TodayView: View {
         .accessibilityLabel("Planned \(m.kind.name) at \(m.time.clock): \(Int(m.protein)) grams protein, \(Int(m.carbs)) grams carbs. Tap to log.")
     }
 
+    /// A meal logged from a photo: one row, opening to its ingredients.
+    private func mealRow(_ g: FoodLog.Group) -> some View {
+        let n = FoodLog.totals(g.entries)
+        let open = openMeals.contains(g.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.snappy) { if open { openMeals.remove(g.id) } else { openMeals.insert(g.id) } }
+            } label: {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(g.name ?? "Meal").font(.subheadline.weight(.semibold)).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Label("\(g.entries.count)", systemImage: open ? "chevron.up" : "chevron.down")
+                                .font(.caption).foregroundStyle(.secondary)
+                            MacroLine(n: n)
+                        }
+                    }
+                    Spacer()
+                    Text("\(Int(n.kcal.rounded()))").font(.subheadline.weight(.bold).monospacedDigit())
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(g.name ?? "Meal"), \(g.entries.count) foods, \(Int(n.kcal.rounded())) calories. \(open ? "Hide" : "Show") foods")
+            .contextMenu {
+                Button { store.log(FoodLog.copy(g.entries, to: Date())); Feedback.play(.added) } label: { Label("Have it again now", systemImage: "arrow.clockwise") }
+                Button { mealName = g.name ?? ""; naming = g.entries } label: { Label("Save this meal", systemImage: "star") }
+                Button(role: .destructive) { g.entries.forEach { store.delete($0) }; Feedback.play(.deleted) } label: { Label("Delete", systemImage: "trash") }
+            }
+            if open {
+                ForEach(g.entries) { e in entryRow(e) }.padding(.leading, 12)
+            }
+        }
+    }
+
     private func entryRow(_ e: Entry) -> some View {
         Button { editing = e } label: {
             HStack(alignment: .top) {
@@ -340,6 +380,8 @@ struct TodayView: View {
         var copy = e
         copy.id = UUID()
         copy.date = Date()
+        copy.mealID = nil
+        copy.mealName = nil
         store.log(copy)
         Feedback.play(.added)
     }

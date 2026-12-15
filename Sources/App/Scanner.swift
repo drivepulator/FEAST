@@ -47,11 +47,13 @@ struct BarcodeScannerView: UIViewControllerRepresentable {
 
 /// Takes one photo with the camera (or picks one when there's no camera).
 struct PhotoPicker: UIViewControllerRepresentable {
+    /// Pick from your photos even when there's a camera.
+    var library = false
     let onImage: (UIImage?) -> Void
 
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let p = UIImagePickerController()
-        p.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        p.sourceType = !library && UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
         p.delegate = context.coordinator
         return p
     }

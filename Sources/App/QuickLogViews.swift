@@ -323,6 +323,7 @@ struct FoodPickerSheet: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var online: [Food] = []
+    @State private var usda: [Food] = []
 
     var body: some View {
         NavigationStack {
@@ -331,6 +332,9 @@ struct FoodPickerSheet: View {
                 if !local.isEmpty {
                     Section("Your foods and basics") { ForEach(local) { f in row(f) } }
                 }
+                if !usda.isEmpty {
+                    Section("USDA foods") { ForEach(usda) { f in row(f) } }
+                }
                 if !online.isEmpty {
                     Section("Open Food Facts") { ForEach(online) { f in row(f) } }
                 }
@@ -338,8 +342,15 @@ struct FoodPickerSheet: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
             .task(id: query) {
                 try? await Task.sleep(for: .milliseconds(450))
-                guard !Task.isCancelled, query.count >= 2 else { return }
-                online = await FoodLookup.search(query)
+                guard !Task.isCancelled else { return }
+                guard query.count >= 2 else { usda = []; online = []; return }
+                let q = query, mine = Set(store.foods.map(\.id))
+                let table = await Task.detached { UsdaTable.shared.search(q) }.value
+                guard !Task.isCancelled else { return }
+                usda = table.filter { !mine.contains($0.id) }
+                let found = await FoodLookup.search(q)
+                guard !Task.isCancelled else { return }
+                online = found
             }
             .navigationTitle("Pick a food")
             .navigationBarTitleDisplayMode(.inline)

@@ -4,7 +4,7 @@ How FEAST works and how its code is laid out. Read this before changing code, an
 
 ## In one paragraph
 
-FEAST is an on-device food log and fuelling coach for fighters. You give it your training week (every kickboxing class, sparring session, lift and run, with times). Each day it works out a calorie and macro target from your body, your everyday activity and that day's training, and lays out the day's meals around each session: before, during and after. Sessions logged or planned in FIGHT and LIFT (through the family file) take the place of a matching one in your week. Foods come from built-in USDA basics, Open Food Facts (barcode and search), a photo of the nutrition label read on the phone, or a photo of the food itself, recognised on the phone by FEAST's own food model. All data is JSON files in Application Support. There is no account and no server.
+FEAST is an on-device food log and fuelling coach for fighters. You give it your training week (every kickboxing class, sparring session, lift and run, with times). Each day it works out a calorie and macro target from your body, your everyday activity and that day's training, and lays out the day's meals around each session: before, during and after. Sessions logged or planned in FIGHT and LIFT (through the family file) take the place of a matching one in your week. Foods come from built-in USDA basics, Open Food Facts (barcode and search), a photo of the nutrition label read on the phone, or a photo of the meal: with your own Gemini key it is split into weighed ingredients (see "Photo meals"), without one FEAST's own food model names the food on the phone. All data is JSON files in Application Support. There is no account and no FEAST server.
 
 ## Layout
 
@@ -13,7 +13,8 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | `Sources/FeastKit/` | Pure logic with no UI: maths, rules, parsers. Compiled into both the app and the test target. |
 | `Sources/App/` | SwiftUI screens, `Store`, HealthKit, the barcode scanner, label OCR, sounds. |
 | `Sources/App/FoodModel/` | The food photo model, made by `ml/build.py`: `FoodCLIP.mlpackage` (image encoder; Xcode compiles it to `FoodCLIP.mlmodelc`), `food-vocab.json` and `food-vocab.bin` (the names and their vectors). Bundled into the app and the tests. Never edit by hand. |
-| `ml/` | The Python that makes the food model (`build.py`, `finetune.py`, `compress.py` and its `compress-plan.json`), the name lists in `ml/vocab/`, and `ml/README.md`. Not part of the app build. |
+| `Sources/App/Foods/usda.tsv` | The USDA food table (SR Legacy, 7,448 foods, 660 KB), made by `ml/usda.py`. Bundled into the app and the tests. Never edit by hand. |
+| `ml/` | `usda.py` makes the USDA table. The rest is the Python that makes the food model (`build.py`, `finetune.py`, `compress.py` and its `compress-plan.json`), the name lists in `ml/vocab/`, and `ml/README.md`. Not part of the app build. |
 | `Sources/App/Family/` | `FamilyUI.swift`, `HoldCountdown.swift`. **Copies of LIFT's originals** (`scripts/sync-family-ui.sh ../feast` in LIFT). Never edit them here. |
 | `Sources/Shared/` | `MealsSnapshot.swift`: today's planned meals for the widget, written by the app to `feast-today.json` in the App Group. Compiled into the app and the widget. |
 | `Sources/Widget/` | `FeastWidget.swift`: the **Next meal** widget (small, medium, lock-screen rectangular and inline). Timeline entries now, as each meal's window closes (time + 45 min) and at midnight. |
@@ -27,7 +28,7 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | File | Key types | Rules worth knowing |
 |---|---|---|
 | `Nutrients.swift` | `Nutrients`, `Double.macro`, `.plain` | Per 100 g on a food, totals on an entry. Sodium in mg. `isConsistent`: stated kcal within 20 % (or 15 kcal) of 4/4/9 Atwater energy; used to flag label and database typos. |
-| `Models.swift` | `Food`, `Serving`, `Entry`, `WaterEntry`, `Profile` (with `schedule`, `wakeHour`, `bedHour`, all optional so older profiles load), `Lifestyle`, `Goal`, `WeighIn` (optional `skip`), `BodyWeight`, `SavedMeal` | `Profile.learnedBaseline` and `lastCheckIn` hold the check-in result. A `SavedMeal` stores entries; logging it copies them with new ids and the same gaps. An `Entry` stores its own nutrients, so editing a food never changes past days. Drinks are per 100 ml and treated as grams. `BodyWeight.latestOwn` is the only reading FEAST shares (typed into FEAST), so nothing echoes between apps. |
+| `Models.swift` | `Food`, `Serving`, `Entry`, `WaterEntry`, `Profile` (with `schedule`, `wakeHour`, `bedHour`, all optional so older profiles load), `Lifestyle`, `Goal`, `WeighIn` (optional `skip`), `BodyWeight`, `SavedMeal` | `Profile.learnedBaseline` and `lastCheckIn` hold the check-in result. A `SavedMeal` stores entries; logging it copies them with new ids and the same gaps. An `Entry` stores its own nutrients, so editing a food never changes past days. `mealID` and `mealName` (optional) tie the parts of a photographed meal together. An `.estimate` food is never saved: its entry has no `foodID` and scales from its own values. Drinks are per 100 ml and treated as grams. `BodyWeight.latestOwn` is the only reading FEAST shares (typed into FEAST), so nothing echoes between apps. |
 | `Barcode.swift` | `Barcode.normalized`, `isValid`, `lookupKeys`, `isIsraeli` | GS1 check digit. UPC-A becomes EAN-13 with a leading 0. Israeli codes start 729. |
 | `OpenFoodFacts.swift` | `OpenFoodFacts.productURL`, `searchURL`, `food(fromProductJSON:)`, `foods(fromSearchJSON:)`, `packageGrams` | Read-only API v2 by barcode, `cgi/search.pl` for text. User-Agent `FEAST-iOS/1.0`, no personal data. kJ → kcal ÷ 4.184; salt → sodium ÷ 2.5. No calories → not usable (nil). |
 | `LabelParser.swift` | `LabelParser.parse(lines:)` | Rows found by Hebrew or English name; saturated, trans, cholesterol and polyol rows are skipped. kJ/kcal pairs pick kcal by the 4.184 ratio. When no names are read, the Israeli row order (energy, protein, carbs, sugars, fat) is used and `byOrder` is set. The user always confirms the values. |
@@ -37,10 +38,14 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | `Targets.swift` | `DayTargets`, `TrainingLoad`, `Targets.day` | See "The science" below. `reasons` and `warnings` are shown on the Why screen. |
 | `Schedule.swift` | `WeeklySession`, `Schedule.sessions/merged/week(fromUpcoming:)/summary` | Your training week, weekday 1 = Monday (same as LIFT). `merged`: a FIGHT or LIFT session (logged or planned) replaces one of yours of the same kind group within 3 h. `week(fromUpcoming:)` starts your week from LIFT's shared plan. |
 | `MealPlan.swift` | `PlannedMeal`, `MealPlan.slots/fill/day/next` | The day's meals: when (`slots`), how much (`fill`), and as the day goes (`day`: meals with an entry within 45 min are done; the meals ahead share what's left). See "The science". |
-| `Log.swift` | `FoodLog` | Day filter, totals, hour buckets, the timeline's hours (6–23, widened by entries), recent foods, usual amounts, daily totals for Progress. `goTos`: a food logged on 2+ earlier days within 90 min of this time, over 6 weeks. `meals`: entries within 45 min of each other. `copyable`: yesterday's meals and the same weekday last week. |
+| `Log.swift` | `FoodLog` | Day filter, totals, hour buckets, the timeline's hours (6–23, widened by entries), recent foods, usual amounts, daily totals for Progress. `goTos`: a food logged on 2+ earlier days within 90 min of this time, over 6 weeks. `meals`: entries within 45 min of each other. `copyable`: yesterday's meals and the same weekday last week. `groups`: a photographed meal's parts (same `mealID`) as one row. Those parts stay out of `recent` and `goTos`. |
 | `Adaptive.swift` | `WeightTrend`, `CheckIn`, `Adaptive` | See "Learning your burn" below. |
 | `Describe.swift` | `Describe`, `PhotoLabels` | Typed logging with no model: splits on `, ; + and with עם` and new lines (decimal commas kept), reads grams, kg, ml, litres, counts, number words and `2x` in English and Hebrew, then matches each line with `FoodSearch` (English plurals made singular). Amount: grams if given, else count × the first serving (100 g without one), else the usual amount. `PhotoLabels.queries` turns Vision classifier labels into searches: confidence ≥ 0.1, generic labels (food, dish, plate…) dropped, at most 5. |
 | `FoodVocab.swift` | `FoodVocab` | The food model's names. `food-vocab.json` = `{model, dim, scale, bits, names: [{en, he?}]}`, `food-vocab.bin` = `names × dim` float16 little-endian (`bits` 16 or missing), or int8 values then a float16 scale per row (`bits` 8); rows are made length 1 on load. `top`: cosine with the normalised photo embedding × `scale` (the model's logit scale), softmax over the whole list, best first. |
+| `UsdaFoods.swift` | `UsdaTable` | The USDA table. Ids come from the FDC number, so never change the scheme. `search` (typed): every word must match. `candidates` (photo meals): any word may match, the first counts double, restaurant chains last; `fatSeparately` leaves out foods that already include cooking fat. |
+| `MealScan.swift` | `ScannedMeal`, `MealScan`, `MealScanError` | The two Gemini prompts, the JSON formats, and reading the answers. Grams are kept in 1–3,000; impossible nutrition is worked out again from the macros. |
+| `Plate.swift` | `Plate`, `PlateDish`, `PlateItem` | What's about to be logged. Dish weight: parts keep their shares. Part weight: only that part, and the dish's cooking fat follows until you set it. |
+| `GeminiMeals.swift` | `MealAnalyzing`, `GeminiMeals` | The network side, with the request function passed in so tests need no network. |
 | `FamilyLink.swift` | `FamilyFile`, `FamilyEntry`, `FamilySession`, `FamilyPlannedSession`, `FamilyLink` | The family contract. See below. |
 
 ## The App folder
@@ -53,6 +58,9 @@ FEAST is an on-device food log and fuelling coach for fighters. You give it your
 | `TrainingWeekView.swift` | `TrainingWeekEditor` (a row per weekday, + to add; a new session can go on several days at once; wake and bed time; "Copy my week from LIFT"), used in onboarding and as `TrainingWeekScreen` from You. |
 | `LogSheet.swift` | Search (local + Open Food Facts after 450 ms); scan (barcode, then label photo); photo of your food; type what you ate; quick add; "usually around this time"; saved meals and yesterday's or last week's meals; recent. Adding keeps the sheet open (a tick on the row, **Done · N** to close), so several foods go in at once. |
 | `QuickLogViews.swift` | `FoodClassifier` (FEAST's food model when bundled, else Vision `VNClassifyImageRequest`; on the phone, no network), `FoodModel` (`FoodCLIP` through `VNCoreMLRequest`, centre crop, then `FoodVocab.top`: the best name always, others at 3 % chance or more, up to 5), `FoodPhotoView` ("Looks like" chips, then local and Open Food Facts matches; you set the amount), `DescribeView` (lines matched as you type, each with a grams stepper and a tap to change the food), `FoodPickerSheet`. |
+| `PhotoMealView.swift` | `PhotoMealView` (photo, description, **Find foods**, then the plate; the photo and text stay after an error), `PhotoMealSetupView` (what is sent, and the key; shown once, and from You), `UIImage.forUpload` (1,024 px JPEG drawn again, so no location data). |
+| `PlateView.swift` | The plate: a section per dish with weights to type over, **Estimate** marks, swap, remove, split, add by search, barcode or another photo, **Log Foods**. |
+| `KeyStore.swift` | The Gemini key in the Keychain (this phone only), and `PhotoMealAccess` (key and consent). "Delete all FEAST data" removes both. |
 | `FoodViews.swift` | `FoodAmountView` (serving chips, grams, time, **Add**), `LabelEntryView`, `QuickAddView`, `EntryEditView`. |
 | `Scanner.swift` | VisionKit `DataScannerViewController` (EAN-13/8, UPC-E, Code 128), photo picker, Vision OCR grouped into rows (right-to-left when Hebrew). |
 | `FoodLookup.swift` | Barcode: your saved foods first, then Open Food Facts. `found` / `notFound` / `offline`; anything but `found` goes to the label photo. |
@@ -114,7 +122,24 @@ The formula is a starting point. Once a week (first after two weeks) Today shows
 
 Not in v1, on purpose: fight-week water and sodium manipulation. It only appears later, and only with a coach or dietitian involved.
 
+## Photo meals
+
+Two requests to Google's Gemini API (`v1beta/interactions`, `store: false`) with your own key:
+
+1. Photo and description → dishes, parts, grams, and any cooking fat as a part of its own.
+2. Up to 12 USDA candidates per part → the same food in the same state, or none.
+
+- **Numbers:** nutrition comes from the USDA table. Grams are Gemini's estimates for you to correct. With no matching food, or when the second request fails, the part keeps Gemini's own values and is marked **Estimate**. This is the one place a number doesn't come from a published source, so it must always be marked.
+- **Oil is never counted twice.** When a dish has a cooking-fat part, its other parts are looked up without frying words, and foods that already include the fat (fried, breaded, sautéed, scrambled, restaurant dishes) aren't offered.
+- **Weights** are the food as served. A dish's weight includes its oil and breading.
+- **Models:** `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite` when it's busy or out of its daily limit, twice each. `gemini-3.8-flash` was mostly overloaded on the free plan when this was tested (15 December 2026).
+- **Checked** on 14 meal photos with descriptions: every ingredient looked for was found and every fried meal got an oil line. Calories haven't been checked against weighed meals yet.
+- A wrong key comes back as HTTP 400 (`API_KEY_INVALID`). The free limit is 15 requests a minute per model.
+
 ## The food photo model
+
+The on-phone version, used without a key or internet.
+
 
 Zero-shot CLIP (Radford 2021): the photo and every food name go into one vector space, and the nearest names win, so a food is recognised once its name is in a list, with no training on photos of it.
 
@@ -122,7 +147,7 @@ Zero-shot CLIP (Radford 2021): the photo and every food name go into one vector 
 - Names: about 8,900, from the built-in foods, `ml/vocab/extra.tsv`, Food-101, Wikidata dishes on 8+ Wikipedias and filtered Open Food Facts categories; Hebrew where known. Each is the mean of five prompt templates (prompt ensembling, Radford 2021), stored as 8 bits per value with a scale per row (no measurable loss).
 - Fine-tuned on Food-101 with WiSE-FT weight averaging (Wortsman 2022): half fine-tuned, half original. S0: 85.9 → 88.9 % on Food-101, other foods 66.0 → 65.8 % (the fine-tuned model alone: 60.7 %).
 - Compressed by `ml/compress.py` (`ml/compress-plan.json`): Core ML lookup tables (palettization, iOS 17: one table per tensor) on a weight with each output channel scaled to −1…1, the scale applied by a multiply after the layer. Bits per layer from measured sensitivity: 10 layers stay float16, 28 get 8 bits, 38 get 6, 14 get 4. Image encoder 22.7 → 7.8 MB at 87.9 % / 65.4 %; names 9.1 → 4.6 MB. The whole model went from 80 to about 12.6 MB. `ml/README.md` has every result.
-- The guess only picks a search: you choose the match and set the amount. The model never estimates weight.
+- The guess only picks a search: you choose the match and set the amount. This model never estimates weight.
 
 ## The family contract
 

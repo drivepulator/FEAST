@@ -23,9 +23,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>FEAST uses the camera to scan barcodes and read nutrition labels. Photos stay on your phone.</string>
+	<string>FEAST uses the camera to scan barcodes, read nutrition labels and photograph meals. Meal photos go to Google's Gemini only after you set that up; everything else stays on your phone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>FEAST can read a nutrition label from a photo you pick.</string>
+	<string>FEAST can read a nutrition label or find the foods in a photo you pick.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>FEAST reads your body weight, and cycle start dates if you track them, so your targets stay right.</string>
 	<key>NSHealthUpdateUsageDescription</key>

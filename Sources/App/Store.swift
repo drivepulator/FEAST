@@ -106,6 +106,14 @@ final class Store: ObservableObject {
         publishWidget()
     }
 
+    /// A plate from a photo. Its USDA foods join your foods, so their amounts can be changed later.
+    func log(_ plate: Plate, at date: Date) {
+        let known = Set(foods.map(\.id))
+        var seen = Set<UUID>()
+        for f in plate.items.map(\.food) where f.source == .usda && !known.contains(f.id) && seen.insert(f.id).inserted { saveFood(f) }
+        log(plate.entries(at: date))
+    }
+
     func update(_ e: Entry) {
         guard let i = entries.firstIndex(where: { $0.id == e.id }) else { return }
         entries[i] = e
@@ -293,6 +301,7 @@ final class Store: ObservableObject {
     }
 
     func resetAll() {
+        PhotoMealAccess.remove()
         for f in ["profile.json", "foods.json", "entries.json", "water.json", "weighins.json", "meals.json", "checkins.json", "days.json"] {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
         }

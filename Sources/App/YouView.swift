@@ -73,6 +73,15 @@ struct YouView: View {
                     }
                 }
                 Section {
+                    NavigationLink {
+                        PhotoMealSettings()
+                    } label: {
+                        Label("Photo meals", systemImage: "camera")
+                    }
+                } footer: {
+                    Text("Your Gemini key, and what is sent when you photograph a meal.")
+                }
+                Section {
                     Toggle("Sounds", isOn: $sounds)
                         .onChange(of: sounds) { _, on in if on { Feedback.play(.added) } }
                     if health.isAvailable {
@@ -87,7 +96,7 @@ struct YouView: View {
                 Section {
                     Button("Delete all FEAST data", role: .destructive) { confirmReset = true }
                 } footer: {
-                    Text("Food data: your own foods, USDA FoodData Central and Open Food Facts (openfoodfacts.org, open data). Searches and barcodes go to Open Food Facts; nothing about you does.")
+                    Text("Food data: your own foods, USDA FoodData Central and Open Food Facts (openfoodfacts.org, open data). Searches and barcodes go to Open Food Facts. Photo meals, if you set them up, send the photo and your description to Google's Gemini. Nothing else about you leaves the phone.")
                 }
             }
             .navigationTitle("You")

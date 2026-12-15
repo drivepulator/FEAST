@@ -10,6 +10,8 @@ struct LogSheet: View {
         case label(barcode: String?)
         case quickAdd
         case photo
+        /// The on-phone version: names one food, nothing is sent.
+        case photoOnPhone
         case describe
     }
 
@@ -77,6 +79,8 @@ struct LogSheet: View {
                 case .quickAdd:
                     QuickAddView(at: at) { dismiss() }
                 case .photo:
+                    PhotoMealView(at: at, onPhone: { path = [.photoOnPhone] }) { dismiss() }
+                case .photoOnPhone:
                     FoodPhotoView { f in path.append(.food(f)) }
                 case .describe:
                     DescribeView(at: at) { dismiss() }
@@ -108,7 +112,14 @@ struct LogSheet: View {
                 .padding(.vertical, 6)
             }
             NavigationLink(value: Route.photo) {
-                Label("Photo of your food", systemImage: "camera.fill")
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Photo of your food")
+                        Text("Describe it and get every ingredient, oil included").font(.caption).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "camera.fill")
+                }
             }
             NavigationLink(value: Route.describe) {
                 Label("Type what you ate", systemImage: "text.bubble.fill")

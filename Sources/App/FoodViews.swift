@@ -318,6 +318,10 @@ struct EntryEditView: View {
                     if let food {
                         ValueStepper(label: food.unit, value: $grams, step: grams < 50 ? 5 : 10, range: 1...3000)
                         MacroLine(n: food.per100.scaled(toGrams: grams)).font(.subheadline)
+                    } else if entry.grams > 0 {
+                        // An estimate from a photo: no saved food, so it scales from what was logged.
+                        ValueStepper(label: "g · estimate", value: $grams, step: grams < 50 ? 5 : 10, range: 1...3000)
+                        MacroLine(n: entry.scaled(toGrams: grams).nutrients).font(.subheadline)
                     } else {
                         Text("\(Int(entry.nutrients.kcal)) kcal").font(Theme.number(40))
                         MacroLine(n: entry.nutrients)
@@ -331,6 +335,8 @@ struct EntryEditView: View {
                         if let food {
                             e.grams = grams
                             e.nutrients = food.per100.scaled(toGrams: grams)
+                        } else if entry.grams > 0 {
+                            e = e.scaled(toGrams: grams)
                         }
                         store.update(e)
                         Feedback.play(.saved)
